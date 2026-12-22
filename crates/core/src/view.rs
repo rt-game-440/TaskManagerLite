@@ -113,11 +113,12 @@ impl ViewRow {
 /// 否则子进程是孤儿进程。
 pub fn parent_index(snapshot: &ProcessSnapshot) -> Vec<Option<usize>> {
     let by_pid: HashMap<u32, usize> =
-        snapshot.processes.iter().enumerate().map(|(i, p)| (p.key.pid, i)).collect();
+        snapshot.processes.iter().enumerate().filter(|(_, p)| !p.exited).map(|(i, p)| (p.key.pid, i)).collect();
     snapshot
         .processes
         .iter()
         .map(|p| {
+            if p.exited { return None; }
             let &pi = by_pid.get(&p.parent_pid)?;
             let parent = &snapshot.processes[pi];
             (parent.key.pid != p.key.pid && parent.key.create_time < p.key.create_time).then_some(pi)
@@ -217,6 +218,10 @@ pub fn adopts_descendants(p: &Process) -> bool {
     !p.name.eq_ignore_ascii_case("explorer.exe")
 }
 
+fn is_live_app(p: &Process, apps: &HashSet<u32>) -> bool {
+    !p.exited && apps.contains(&p.key.pid)
+}
+
 /// 每个进程所属的组。有窗口的进程是应用；其余进程跟随父进程的组（后代归入应用），
 /// 没有父进程（孤儿进程）或父进程不收纳后代时属于后台进程。
 fn group_of(procs: &[Process], parents: &[Option<usize>], apps: &HashSet<u32>) -> Vec<Group> {
@@ -227,10 +232,10 @@ fn group_of(procs: &[Process], parents: &[Option<usize>], apps: &HashSet<u32>) -
         let mut cur = Some(start);
         while let Some(c) = cur.filter(|&c| group[c].is_none()) {
             chain.push(c);
-            cur = if apps.contains(&procs[c].key.pid) { None } else { parents[c] };
+            cur = if is_live_app(&procs[c], apps) { None } else { parents[c] };
         }
         while let Some(c) = chain.pop() {
-            group[c] = Some(if apps.contains(&procs[c].key.pid) {
+            group[c] = Some(if is_live_app(&procs[c], apps) {
                 Group::Apps
             } else {
                 match parents[c] {
@@ -267,7 +272,7 @@ pub fn build_group_view(snapshot: &ProcessSnapshot, apps: &HashSet<u32>, opts: &
     let mut children = vec![Vec::new(); procs.len()];
     let mut roots = Vec::new();
     for i in (0..procs.len()).filter(|&i| in_group(i, Group::Apps)) {
-        if apps.contains(&procs[i].key.pid) {
+        if is_live_app(&procs[i], apps) {
             roots.push(i);
         } else if let Some(p) = parents[i] {
             children[p].push(i);
@@ -281,7 +286,7 @@ pub fn build_group_view(snapshot: &ProcessSnapshot, apps: &HashSet<u32>, opts: &
             while let Some(c) = cur.filter(|&c| in_group(c, Group::Apps) && !keep[c]) {
                 keep[c] = true;
                 // 应用进程是根，不再向上（它的父进程不属于应用树）。
-                cur = if apps.contains(&procs[c].key.pid) { None } else { parents[c] };
+                cur = if is_live_app(&procs[c], apps) { None } else { parents[c] };
             }
         }
     }
@@ -374,7 +379,7 @@ pub fn build_group_view(snapshot: &ProcessSnapshot, apps: &HashSet<u32>, opts: &
 /// 某进程在进程树中的全部后代，后代在前、自身在最后，便于自底向上结束。
 pub fn tree_from(snapshot: &ProcessSnapshot, root: ProcessKey) -> Vec<ProcessKey> {
     let procs = &snapshot.processes;
-    let Some(root_i) = procs.iter().position(|p| p.key == root) else {
+    let Some(root_i) = procs.iter().position(|p| !p.exited && p.key == root) else {
         return Vec::new();
     };
     let children = children_of(&parent_index(snapshot));
@@ -406,6 +411,7 @@ mod tests {
             disk_rate: 0.0,
             gpu_usage: None,
             net_rate: None,
+            exited: false,
             eco_mode: None,
             services: None,
             critical: false,

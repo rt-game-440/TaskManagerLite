@@ -44,6 +44,30 @@ component CompositionBar inherits Rectangle {
     }
 }
 
+// 每两项组成一组。按实际字体、语言和读数测量整组宽度，数值与单位始终一起显示。
+component LegendPair inherits HorizontalLayout {
+    in property <[StatItem]> items;
+    in property <int> offset;
+    in property <color> tint;
+    spacing: 14px;
+    for n in 2: HorizontalLayout {
+        spacing: 5px;
+        Rectangle {
+            width: 9px;
+            y: (parent.height - self.height) / 2;
+            height: 9px;
+            background: root.tint.with-alpha([0.85, 0.5, 0.22, 0][root.offset + n]);
+            border-width: 1px;
+            border-color: root.tint.with-alpha(0.55);
+        }
+        Text {
+            text: root.items[root.offset + n].label + " " + root.items[root.offset + n].value;
+            font-size: 12px;
+            color: Theme.subtle-text;
+        }
+    }
+}
+
 // 内存详情：组合条 + 通用统计面板（统计项 + 基本信息）。
 // 内容放在滚动区里：窗口很矮时先压缩上方的曲线，仍放不下就滚动，不会把状态栏挤出窗口。
 export component MemoryDetail inherits ScrollView {
@@ -70,27 +94,26 @@ export component MemoryDetail inherits ScrollView {
             tint: root.tint;
         }
 
-        // 图例：窄时会被省略，不换行也不撑宽。
-        HorizontalLayout {
-            spacing: 14px;
-            alignment: start;
-            for item[i] in root.view.composition: HorizontalLayout {
-                spacing: 5px;
-                Rectangle {
-                    width: 9px;
-                    y: (parent.height - self.height) / 2;
-                    height: 9px;
-                    background: i == 0 ? root.tint.with-alpha(0.85) : i == 1 ? root.tint.with-alpha(0.5) : i == 2 ? root.tint.with-alpha(0.22) : transparent;
-                    border-width: 1px;
-                    border-color: root.tint.with-alpha(0.55);
-                }
-
-                Text {
-                    text: item.label + " " + item.value;
-                    font-size: 12px;
-                    color: Theme.subtle-text;
-                    overflow: elide;
-                }
+        if root.view.composition.length == 4: Rectangle {
+            property <bool> wrap-pairs: first.preferred-width + second.preferred-width + 16px > self.width;
+            height: first.preferred-height + (self.wrap-pairs ? second.preferred-height + 4px : 0px);
+            first := LegendPair {
+                x: 0px;
+                y: 0px;
+                width: self.preferred-width;
+                height: self.preferred-height;
+                items: root.view.composition;
+                offset: 0;
+                tint: root.tint;
+            }
+            second := LegendPair {
+                x: parent.wrap-pairs ? 0px : first.width + 14px;
+                y: parent.wrap-pairs ? first.height + 4px : 0px;
+                width: self.preferred-width;
+                height: self.preferred-height;
+                items: root.view.composition;
+                offset: 2;
+                tint: root.tint;
             }
         }
 

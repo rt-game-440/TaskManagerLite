@@ -1,0 +1,399 @@
+//! 跨模块白盒用例：使用真实的 Slint 绑定、合成快照和内存通道，不操作桌面上的进程。
+//! 单独运行本组：cargo test -p tml-app whitebox
+
+use super::*;
+use crate::highlight::{CHANGE_EXITED, ChangeTracker};
+use crate::history::History;
+use std::sync::mpsc::Receiver;
+
+fn fixture() -> (AppWindow, Rc<Controller>, Receiver<Command>) {
+    let ui = crate::toolbar_fit::headless_window();
+    let (sampler, commands) = SamplerHandle::test_channel();
+    let mut settings = Settings::default();
+    settings.view = ViewMode::Flat;
+    settings.details.clear();
+    settings.close_to_tray = false;
+    let c = Controller::new(&ui, sampler, Log::default(), settings, None);
+    (ui, c, commands)
+}
+
+fn sample(usage: f32, processes: Option<Vec<Process>>) -> Sample {
+    let fresh = processes.is_some();
+    let snapshot = ProcessSnapshot { processes: processes.unwrap_or_default() };
+    Sample {
+        peaks: snapshot.peaks(),
+        snapshot,
+        processes_fresh: fresh,
+        readings: vec![(resources::CPU.into(), Some(f64::from(usage)))],
+        system: SystemMetrics { cpu_usage: usage, ..Default::default() },
+        cpu: tml_core::CpuSample { per_core: vec![usage], ..Default::default() },
+        memory: Default::default(),
+        memory_hardware: None,
+        networks: vec![],
+        disks: vec![],
+        gpus: vec![],
+        app_pids: None,
+        app_windows: None,
+        disk_source: Default::default(),
+    }
+}
+
+#[test]
+fn selection_follows_identity_across_sort_tree_filter_and_group() {
+    let (ui, c, commands) = fixture();
+    let (snapshot, _) = group();
+    c.state.borrow_mut().snapshot = snapshot;
+    ui.invoke_sort_by(sort_index(SortKey::Pid));
+    ui.invoke_select(1);
+    ui.invoke_sort_by(sort_index(SortKey::Pid));
+    assert_eq!(ui.get_selected(), 2);
+    assert_eq!(c.selected_process().unwrap().0.pid, 11);
+
+    ui.invoke_view_changed(view_mode_index(ViewMode::Tree));
+    let parent = c.rows.iter().position(|row| row.pid == 10).unwrap();
+    ui.invoke_toggle(parent as i32);
+    assert_eq!(ui.get_selected(), -1);
+    ui.invoke_filter_edited("svc".into());
+    assert_eq!(c.rows.row_count(), 1);
+    assert!(c.reveal_pid(11));
+    assert!(c.state.borrow().opts.filter.is_empty());
+    assert_eq!(c.rows.row_data(ui.get_selected() as usize).unwrap().depth, 1);
+
+    ui.invoke_view_changed(view_mode_index(ViewMode::Group));
+    assert!(matches!(commands.try_recv(), Ok(Command::Apps(true))));
+    assert_eq!(c.rows.row_count(), 4, "窗口信息未到时保留旧列表");
+    c.on_sample(sample(0.0, Some(vec![p(99, 0, "other")])));
+    let old_row = c.rows.iter().position(|row| row.pid == 11).unwrap();
+    ui.invoke_select(old_row as i32);
+    assert_eq!(c.selected_process().unwrap().0.pid, 11, "旧行仍对应原进程");
+    let mut grouped = sample(0.0, Some(group().0.processes));
+    grouped.app_pids = Some([10, 20].into());
+    c.on_sample(grouped);
+    assert!(c.rows.row_data(0).unwrap().header);
+    assert!(c.reveal_pid(11));
+    assert_eq!(c.rows.row_data(ui.get_selected() as usize).unwrap().pid, 11);
+    ui.invoke_view_changed(view_mode_index(ViewMode::Flat));
+    assert!(matches!(commands.try_recv(), Ok(Command::Apps(false))));
+    assert!(c.state.borrow().app_pids.is_none());
+}
+
+#[test]
+fn metrics_keep_rows_and_resume_skips_the_first_delta() {
+    let (ui, c, commands) = fixture();
+    let full = |cpu| sample(cpu, Some(vec![p(11, 0, "app")]));
+    c.on_sample(full(0.0));
+    ui.invoke_select(0);
+    c.on_sample(sample(20.0, None));
+    assert_eq!(ui.get_process_count(), 1);
+    assert_eq!(c.selected_process().unwrap().0.pid, 11);
+    assert_eq!(c.state.borrow().changes.ghost_count(), 0);
+    ui.invoke_interval_changed(3);
+    assert!(matches!(commands.try_recv(), Ok(Command::Interval(None))));
+    ui.invoke_interval_changed(1);
+    assert!(matches!(commands.try_recv(), Ok(Command::Interval(Some(d))) if d == Duration::from_secs(1)));
+    c.on_sample(full(99.0)); // 覆盖暂停期间的差值，不属于有效曲线。
+    c.on_sample(full(30.0));
+    ui.invoke_history_window_changed(Window::Min10.index());
+    let s = c.state.borrow();
+    assert_eq!(s.graph_window(), Window::Min10);
+    assert_eq!(ui.get_history_window_index(), Window::Min10.index());
+    let h = s.resources.history(resources::CPU);
+    assert_eq!(h.window_stats(Instant::now()), Some((20.0, 30.0, 25.0)));
+    assert_eq!(h.layer_summary(Instant::now(), Window::Min10), Some((30.0, 25.0)));
+    assert!(h.stats().1 > 0);
+}
+
+#[test]
+fn column_and_view_indices_round_trip_through_settings() {
+    use tml_core::DetailColumn;
+    for key in [SortKey::Name, SortKey::Pid, SortKey::Cpu, SortKey::Memory, SortKey::Disk]
+        .into_iter()
+        .chain(DetailColumn::ALL.map(SortKey::Detail))
+    {
+        for view in [ViewMode::Flat, ViewMode::Tree, ViewMode::Group] {
+            let mut s = Settings::default();
+            s.view = view;
+            s.sort_key = key;
+            let (loaded, ok) = Settings::parse(&s.to_json());
+            assert!(ok);
+            assert_eq!(sort_key(sort_index(loaded.sort_key)), key);
+            assert_eq!(view_mode(view_mode_index(loaded.view)), view);
+        }
+    }
+    for invalid in [i32::MIN, -1, 99, i32::MAX] {
+        assert_eq!(sort_key(invalid), SortKey::Cpu);
+        assert_eq!(view_mode(invalid), ViewMode::Flat);
+    }
+}
+
+#[test]
+fn optional_columns_only_request_sampling_while_needed() {
+    use tml_core::DetailColumn;
+    let (ui, _controller, commands) = fixture();
+    let cols = ui.global::<Columns>();
+    let toggle = |column| {
+        let i = DetailColumn::ALL.iter().position(|&c| c == column).unwrap();
+        cols.invoke_toggle_detail(i as i32);
+    };
+    toggle(DetailColumn::Gpu);
+    assert!(matches!(commands.try_recv(), Ok(Command::Gpu(true))));
+    ui.invoke_sort_by(sort_index(SortKey::Detail(DetailColumn::Gpu)));
+    assert_eq!(sort_key(ui.get_sort_key()), SortKey::Detail(DetailColumn::Gpu));
+    toggle(DetailColumn::Gpu);
+    assert!(matches!(commands.try_recv(), Ok(Command::Gpu(false))));
+    assert_eq!(sort_key(ui.get_sort_key()), SortKey::Cpu);
+    assert!(ui.get_sort_descending());
+
+    // “服务”列和进程类型色条共用一份宿主信息，关闭其一不能提前停采。
+    let settings = ui.global::<crate::SettingsData>();
+    settings.invoke_row_marks_toggled(true);
+    assert!(matches!(commands.try_recv(), Ok(Command::Services(true))));
+    toggle(DetailColumn::Services);
+    toggle(DetailColumn::Services);
+    assert!(commands.try_recv().is_err());
+    settings.invoke_row_marks_toggled(false);
+    assert!(matches!(commands.try_recv(), Ok(Command::Services(false))));
+}
+
+#[test]
+fn reused_pid_keeps_live_children_on_the_new_parent() {
+    let (ui, c, _) = fixture();
+    let old = p(10, 0, "old");
+    let mut current = p(10, 0, "new");
+    current.key.create_time = 20;
+    let child = p(30, 10, "child");
+    c.on_sample(sample(0.0, Some(vec![old])));
+    c.on_sample(sample(0.0, Some(vec![current.clone(), child.clone()])));
+    // 只读确认框的待处理名单，绝不触发确认；允许将来直接隐藏或禁用旧行。
+    let pending = |name: &str| {
+        let Some(row) = c.rows.iter().position(|r| r.name.as_str() == name) else { return Vec::new() };
+        ui.invoke_select(row as i32);
+        ui.invoke_end_tree();
+        let keys = std::mem::take(&mut c.state.borrow_mut().pending);
+        ui.set_confirm_kind(0);
+        keys
+    };
+    let live = pending("new");
+    let stale = pending("old");
+    assert_eq!(live, vec![child.key, current.key]);
+    assert!(stale.is_empty(), "旧行名单：{stale:?}");
+    let s = c.state.borrow();
+    let old = s.snapshot.processes.iter().find(|p| p.exited).unwrap();
+    assert!(tree_from(&s.snapshot, old.key).is_empty());
+    assert!(process_control::app_row_keys(&s.snapshot, old.key, true).is_empty());
+    assert_eq!(process_control::app_row_keys(&s.snapshot, current.key, true), live);
+    let view = build_group_view(&s.snapshot, &HashSet::from([10]), &s.opts);
+    assert!(view.iter().find(|r| r.process() == Some(2)).unwrap().totals.is_none());
+}
+
+#[test]
+fn ghost_selection_is_read_only_even_when_paused() {
+    let (ui, c, _) = fixture();
+    let mut proc = p(71, 0, "sleep");
+    proc.counters.suspended = true;
+    c.on_sample(sample(0.0, Some(vec![proc.clone()])));
+    ui.invoke_select(0);
+    c.on_sample(sample(0.0, Some(vec![])));
+    ui.invoke_interval_changed(3);
+    assert_eq!(ui.get_selected(), 0);
+    assert_eq!(ui.get_process_count(), 0);
+    assert!(!ui.get_can_end_selection());
+    assert!(c.selected_process().is_none());
+    assert!(!c.reveal_pid(71));
+    ui.invoke_select(0);
+    ui.invoke_end_tree();
+    assert_eq!(ui.get_confirm_kind(), 0);
+    let s = c.state.borrow();
+    assert_eq!(s.selected, Some(proc.key), "保留复制所需的选择");
+    let ghost = &s.snapshot.processes[0];
+    assert_eq!(crate::details::cell(ghost, tml_core::DetailColumn::Status, None, None), "已退出");
+    assert_eq!(c.rows.row_data(0).unwrap().change, CHANGE_EXITED);
+}
+
+#[test]
+fn duplicate_names_and_numeric_search_identify_each_instance() {
+    let (ui, c, _) = fixture();
+    c.on_sample(sample(0.0, Some(vec![p(11, 0, "app"), p(12, 0, "App"), p(43, 0, "app42")])));
+    assert!(c.rows.iter().all(|r| r.hint_pid == (r.pid != 43)));
+    ui.invoke_filter_edited("4".into());
+    assert_eq!(c.rows.row_count(), 1);
+    assert!(c.rows.row_data(0).unwrap().hint_pid);
+    ui.invoke_filter_edited("app42".into());
+    assert!(!c.rows.row_data(0).unwrap().hint_pid);
+}
+
+#[test]
+fn first_offscreen_action_only_reveals_and_clearing_filter_preserves_identity() {
+    use slint::platform::{Key, WindowEvent};
+
+    let (ui, c, _) = fixture();
+    ui.window().set_size(slint::LogicalSize::new(760.0, 480.0));
+    let draw = || { ui.window().take_snapshot().unwrap(); };
+    // 用替代回调记录意图，测试不可能执行实际的进程操作。
+    let requests = Rc::new(Cell::new(0));
+    let count = requests.clone();
+    ui.on_end_process(move || count.set(count.get() + 1));
+    c.on_sample(sample(0.0, Some((1..=90).map(|id| p(id, 0, "node")).collect())));
+    ui.invoke_sort_by(sort_index(SortKey::Pid));
+    draw();
+    ui.invoke_select(89);
+    c.refresh_rows();
+    draw();
+    assert!(ui.get_locate_selection());
+    ui.invoke_act_on_selection();
+    draw();
+    assert_eq!(requests.get(), 0);
+    assert!(!ui.get_locate_selection());
+    ui.invoke_act_on_selection();
+    assert_eq!(requests.get(), 1);
+    ui.invoke_filter_edited("90".into());
+    draw();
+    assert_eq!(ui.get_selected(), 0);
+    ui.invoke_filter_edited("".into());
+    draw();
+    assert_eq!(ui.get_selected(), 89);
+    assert!(!ui.get_locate_selection());
+    assert_eq!(c.selected_process().unwrap().0.pid, 90);
+
+    // 横向滚走名称后，Delete 也必须先定位，长按触发的重复事件不能继续执行。
+    let columns = ui.global::<Columns>();
+    columns.set_name(240.0);
+    columns.set_cpu(800.0);
+    draw();
+    let position = slint::LogicalPosition::new(500.0, 320.0);
+    ui.window().dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window().dispatch_event(WindowEvent::PointerScrolled { position, delta_x: -1500.0, delta_y: 0.0 });
+    draw();
+    assert!(ui.get_locate_selection());
+    ui.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Delete.into() });
+    draw();
+    assert!(!ui.get_locate_selection());
+    ui.window().dispatch_event(WindowEvent::KeyPressRepeated { text: Key::Delete.into() });
+    ui.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Delete.into() });
+    assert_eq!(requests.get(), 1);
+    ui.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Delete.into() });
+    assert_eq!(requests.get(), 2);
+}
+
+#[test]
+fn empty_results_require_a_loaded_nonempty_source_and_a_filter() {
+    let (ui, _c, _) = fixture();
+    macro_rules! check {
+        ($data:ty) => {{
+            let data = ui.global::<$data>();
+            data.set_filter("missing".into());
+            assert!(!data.get_no_match());
+            data.set_has_source(true);
+            assert!(data.get_no_match());
+            data.set_filter("".into());
+            assert!(!data.get_no_match());
+        }};
+    }
+    check!(crate::StartupData);
+    check!(crate::ServiceData);
+    check!(crate::ConnectionData);
+}
+
+#[test]
+fn returning_process_is_not_counted_as_a_ghost() {
+    let mut changes = ChangeTracker::default();
+    let t = Instant::now();
+    let duration = Duration::from_millis(1500);
+    let live = vec![p(11, 0, "app"), p(13, 0, "service")];
+    let mut missing = vec![];
+    changes.apply(&live, &mut missing, t, duration, true);
+    assert_eq!(changes.change_of(live[0].key), CHANGE_EXITED);
+    let mut restored = live.clone();
+    let changes_seen = changes.apply(&missing, &mut restored, t + Duration::from_secs(1), duration, true);
+    assert_eq!(changes_seen, (0, 0));
+    let exited = changes.change_of(live[0].key) == CHANGE_EXITED;
+    assert_eq!((restored.len() - changes.ghost_count(), exited), (live.len(), false));
+}
+
+#[test]
+fn connections_page_survives_settings_round_trip() {
+    for page in [0, 1, 3, SERVICES_PAGE, connections_page::CONNECTIONS_PAGE] {
+        let mut s = Settings::default();
+        s.page = page;
+        let saved = s.to_json();
+        let (loaded, ok) = Settings::parse(&saved);
+        assert!(ok);
+        assert_eq!(loaded.page, page);
+    }
+}
+
+#[test]
+fn expired_point_before_gap_does_not_scale_the_visible_graph() {
+    let t = Instant::now();
+    let mut wrong = vec![];
+    for window in Window::ALL {
+        let mut h = History::default();
+        let now = t + window.duration() + Duration::from_secs(2);
+        h.push(t, Some(100_000_000.0));
+        h.push(now - Duration::from_secs(1), None);
+        h.push(now, Some(1_000_000.0));
+        if h.max_in(now, window) != 1_000_000.0 {
+            wrong.push((window, h.max_in(now, window)));
+        }
+    }
+    assert!(wrong.is_empty(), "错误量程来源（窗口、最大值）：{wrong:?}");
+}
+
+#[test]
+fn reveal_opens_all_collapsed_ancestors() {
+    let (ui, c, _) = fixture();
+    // 64 条父子边为对照，再多一层仍应能展开根节点。
+    for depth in [64, 65, 256] {
+        let mut s = c.state.borrow_mut();
+        s.opts.mode = ViewMode::Tree;
+        s.snapshot.processes = (1..=depth + 1).map(|id| p(id, id - 1, "node")).collect();
+        let root = s.snapshot.processes[0].key;
+        s.opts.collapsed.insert(root);
+        drop(s);
+        c.refresh_rows();
+        assert_eq!(c.rows.row_count(), 1);
+        assert!(c.reveal_pid(depth + 1), "无法跳转到深度 {depth}");
+        assert_eq!(ui.get_selected(), depth as i32);
+    }
+}
+
+#[test]
+fn module_paths_render_across_column_widths() {
+    use crate::{ModuleRow, ProcessDetailsWindow};
+    use slint::platform::{WindowEvent, update_timers_and_animations};
+    crate::toolbar_fit::init_headless();
+    let w = ProcessDetailsWindow::new().unwrap();
+    let rows = [("plugins", "a.dll"), ("another", "a.dll"), ("plugins", "module-with-a-very-long-name.dll")].map(|(folder, name)| ModuleRow {
+        name: name.into(),
+        path: format!(r"C:\Program Files\Example Application\{folder}\{name}").into(),
+        folder: folder.into(),
+        ..Default::default()
+    });
+    w.set_modules(ModelRc::new(VecModel::from(Vec::from(rows))));
+    for width in [960.0, 1300.0, 960.0] {
+        w.window().set_size(slint::LogicalSize::new(width, 560.0));
+        let frame = w.window().take_snapshot().unwrap();
+        assert_eq!(frame.width(), width as u32);
+    }
+    let path = w.get_modules().row_data(0).unwrap().path;
+    w.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(240.0, 120.0) });
+    update_timers_and_animations();
+    assert!(w.get_module_tip().is_empty());
+    std::thread::sleep(Duration::from_millis(550));
+    update_timers_and_animations();
+    assert_eq!(w.get_module_tip(), path);
+    let frame = w.window().take_snapshot().unwrap();
+    if let Some(file) = std::env::var_os("TML_MODULE_TIP_SHOT") {
+        crate::screenshot::write_bmp(std::path::Path::new(&file), &frame).unwrap();
+    }
+    w.window().dispatch_event(WindowEvent::PointerExited);
+    update_timers_and_animations();
+    assert!(w.get_module_tip().is_empty());
+    // 同名文件分处两个目录，不能沿用上一行的提示。
+    w.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(240.0, 150.0) });
+    update_timers_and_animations();
+    std::thread::sleep(Duration::from_millis(550));
+    update_timers_and_animations();
+    assert_eq!(w.get_module_tip(), w.get_modules().row_data(1).unwrap().path);
+    assert_ne!(w.get_module_tip(), path);
+}

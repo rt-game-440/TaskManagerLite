@@ -54,17 +54,18 @@ impl ChangeTracker {
                 }
             }
             for p in new.iter() {
-                if !old_real.contains(&p.key) {
+                if !old_real.contains(&p.key) && !self.ghosts.contains_key(&p.key) {
                     self.born.insert(p.key, now);
                     events.0 += 1;
                 }
             }
         }
         self.born.retain(|k, t| new_keys.contains(k) && now.duration_since(*t) < duration);
-        self.ghosts.retain(|_, t| now.duration_since(*t) < duration);
+        self.ghosts.retain(|k, t| !new_keys.contains(k) && now.duration_since(*t) < duration);
         for p in old {
-            if self.ghosts.contains_key(&p.key) && !new_keys.contains(&p.key) {
+            if self.ghosts.contains_key(&p.key) {
                 let mut ghost = p.clone();
+                ghost.exited = true;
                 ghost.cpu_usage = 0.0;
                 ghost.disk_rate = 0.0;
                 ghost.gpu_usage = None;
@@ -91,6 +92,7 @@ impl ChangeTracker {
     }
 
     /// 还有处于保留期的行，需要在下次采样时重算。
+    #[cfg(test)]
     pub fn is_active(&self) -> bool {
         !self.born.is_empty() || !self.ghosts.is_empty()
     }
@@ -132,6 +134,7 @@ mod tests {
             disk_rate: 3.0,
             gpu_usage: None,
             net_rate: None,
+            exited: false,
             eco_mode: None,
             services: None,
             critical: false,

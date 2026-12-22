@@ -12,6 +12,9 @@ export global Theme {
     out property <color> network: #f2a33a;
     out property <color> heat: #ffb900;
     out property <color> danger: #e5484d;
+    // 文字单独取色，保留图表与类型色条的颜色。
+    out property <color> danger-text: dark ? #ff9a9d : #991b27;
+    out property <color> paused-text: dark ? #ffbc65 : #834500;
     // 进程行变化高亮与类型色条（#79 #80）。
     out property <brush> row-new: dark ? #3fbf7438 : #3fbf7430;
     out property <brush> row-exited: dark ? #e5484d3a : #e5484d2e;

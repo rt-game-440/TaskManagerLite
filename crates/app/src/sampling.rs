@@ -56,6 +56,13 @@ pub struct SamplerHandle {
 }
 
 impl SamplerHandle {
+    /// 离屏测试手动投递快照，并从接收端核对界面请求；不启动系统采样线程。
+    #[cfg(all(test, feature = "renderer-software"))]
+    pub fn test_channel() -> (Self, mpsc::Receiver<Command>) {
+        let (tx, rx) = mpsc::channel();
+        (Self { tx }, rx)
+    }
+
     pub fn send(&self, cmd: Command) {
         let _ = self.tx.send(cmd);
     }

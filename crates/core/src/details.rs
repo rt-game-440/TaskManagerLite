@@ -419,7 +419,7 @@ pub(crate) fn compare(a: &Process, b: &Process, col: DetailColumn) -> Ordering {
         get(a).cmp(&get(b))
     };
     match col {
-        DetailColumn::Status => x.suspended.cmp(&y.suspended),
+        DetailColumn::Status => (a.exited, x.suspended).cmp(&(b.exited, y.suspended)),
         DetailColumn::Session => x.session_id.cmp(&y.session_id),
         DetailColumn::Priority => x.base_priority.cmp(&y.base_priority),
         DetailColumn::Handles => x.handles.cmp(&y.handles),
@@ -515,6 +515,7 @@ mod tests {
             disk_rate: 0.0,
             gpu_usage: None,
             net_rate: None,
+            exited: false,
             eco_mode: None,
             services: s.map(|v| v.iter().map(|n| n.to_string()).collect::<Vec<_>>().into()),
             critical: false,

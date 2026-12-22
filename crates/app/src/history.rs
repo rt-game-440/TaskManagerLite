@@ -393,7 +393,9 @@ impl History {
 
     /// 指定窗口内的最大值（较长窗口取聚合层的最大值），用来给纵轴定量程。
     pub fn max_in(&self, now: Instant, window: Window) -> f64 {
-        self.series(now, window).flatten().map(|p| p.max).fold(0.0, f64::max)
+        // 窗口外保留的边缘点只用于连线，不参与当前量程。
+        let span = window.duration().as_secs_f64();
+        self.series(now, window).flatten().filter(|p| p.age <= span).map(|p| p.max).fold(0.0, f64::max)
     }
 
     /// 按图表的实际尺寸（逻辑像素）生成 (折线, 填充区域) 两条 SVG 路径；`scale` 对应图表顶端的取值，

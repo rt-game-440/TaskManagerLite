@@ -17,16 +17,25 @@ impl Platform for Headless {
     }
 }
 
+pub(crate) fn init_headless() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(window))).expect("每个测试线程只设置一次平台");
+}
+
+pub(crate) fn headless_window() -> AppWindow {
+    init_headless();
+    let ui = AppWindow::new().expect("创建界面");
+    // 固定按中文源文案量宽度：Slint 默认可能按系统语言（如 CI 的 en-US）选内置译文，英文更长会让断言随机器而变。
+    crate::i18n::apply_slint();
+    ui
+}
+
 /// 六个页面、两种提权状态、两种侧边栏偏好下，从最小宽度 760 到 1600 逐像素检查：工具栏最小宽度不超过侧边栏右侧的宽度
 /// （即没有控件被裁剪）。
 /// 侧边栏：窗口宽度达 900 且没有折叠时展开（160），否则只有图标（48）。
 #[test]
 fn toolbar_fits_every_width() {
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(Headless(window))).expect("每个测试线程只设置一次平台");
-    let ui = AppWindow::new().expect("创建界面");
-    // 固定按中文源文案量宽度：Slint 默认可能按系统语言（如 CI 的 en-US）选内置译文，英文更长会让断言随机器而变。
-    crate::i18n::apply_slint();
+    let ui = headless_window();
     for page in [0, 1, 2, 3, 4, 5] {
         for (elevated, expanded) in [(false, true), (true, true), (false, false)] {
             ui.set_page(page);
@@ -57,4 +66,28 @@ fn toolbar_fits_every_width() {
 /// 这里不渲染，用一次无害的指针离开事件触发它。
 fn settle(ui: &AppWindow) {
     ui.window().dispatch_event(WindowEvent::PointerExited);
+}
+
+#[test]
+fn narrow_startup_search_accepts_ctrl_f_and_escape() {
+    use slint::platform::Key;
+
+    let ui = headless_window();
+    let window = ui.window();
+    window.set_size(LogicalSize::new(760.0, 480.0));
+    ui.set_page(3);
+    settle(&ui);
+    ui.invoke_show_selected();
+    let press = |text: slint::SharedString| {
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+    press("f".into());
+    window.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+    press("a".into());
+    assert_eq!(ui.global::<crate::StartupData>().get_filter(), "a");
+    press(Key::Escape.into());
+    assert!(ui.global::<crate::StartupData>().get_filter().is_empty());
+    assert_eq!(ui.get_page(), 3);
 }

@@ -1,6 +1,6 @@
 //! 进程线程列表（#90，进程详情窗口“线程”页签）。
 //!
-//! 数据来自 `NtQuerySystemInformation(SystemExtendedProcessInformation)` 的线程数组，不需要逐线程打开句柄；
+//! 数据来自 `NtQuerySystemInformation(SystemExtendedProcessInformation)` 的线程数组，仅对缺失的起始地址按线程补查；
 //! 起始地址取 Win32 起始地址（线程函数），再用 #74 的模块列表解析成“模块名 + 偏移”。
 //! 核心库不返回显示文案：状态用枚举，等待原因保留系统原始值，文案在界面层 `texts.rs`。
 
@@ -152,7 +152,27 @@ mod tests {
         assert!((p.threads as i64 - threads.len() as i64).abs() <= 4);
         // 起始地址能落进某个模块（测试线程的起点通常在 ntdll / kernel32 / 本程序里）。
         let mods = crate::modules::list_modules(me()).unwrap();
-        assert!(threads.iter().any(|t| locate(t.start_address, &mods).is_some()));
+        assert!(
+            threads.iter().any(|t| locate(t.start_address, &mods).is_some()),
+            "没有线程起始地址落在模块中：线程数={}，零地址数={}，模块数={}，零大小模块数={}",
+            threads.len(),
+            threads.iter().filter(|t| t.start_address == 0).count(),
+            mods.len(),
+            mods.iter().filter(|m| m.size == 0).count(),
+        );
+    }
+
+    #[test]
+    fn whitebox_known_function_resolves_to_test_executable() {
+        // 对照组：绕开线程起始地址的采集，单独验证本进程的模块范围与偏移计算。
+        let mods = crate::modules::list_modules(me()).unwrap();
+        let addr = me as *const () as usize as u64;
+        let (name, offset) = locate(addr, &mods).expect("测试函数应在当前可执行文件内");
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(name, exe.file_name().unwrap().to_str().unwrap());
+        let image = mods.iter().find(|m| m.name == name).unwrap();
+        assert_eq!(image.base + offset, addr);
+        assert!(offset < u64::from(image.size));
     }
 
     #[test]

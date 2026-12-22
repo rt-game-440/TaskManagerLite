@@ -465,12 +465,13 @@ pub fn eco_batch(name: &str, on: bool, ok: usize, failed: usize) -> String {
     }
 }
 
-/// 右键菜单“效率模式”项的标题；置灰时括号里写原因（`Some(true)` 关键 / 自身，`Some(false)` 无权限）。
-pub fn eco_menu_title(disabled_reason: Option<bool>) -> &'static str {
+/// 右键菜单“效率模式”项的标题，置灰时说明原因。
+pub fn eco_menu_title(disabled_reason: Option<&ProcessControlError>) -> &'static str {
     match disabled_reason {
         None => tr("效率模式"),
-        Some(true) => tr("效率模式（系统关键进程或本程序，不可开启）"),
-        Some(false) => tr("效率模式（没有权限）"),
+        Some(ProcessControlError::Protected) => tr("效率模式（系统关键进程或本程序，不可开启）"),
+        Some(ProcessControlError::Gone) => tr("效率模式（进程已退出）"),
+        Some(_) => tr("效率模式（没有权限）"),
     }
 }
 

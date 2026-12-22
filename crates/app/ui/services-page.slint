@@ -6,6 +6,9 @@ export struct ServiceRow { name: string, display-name: string, description: stri
 // 服务页的数据与回调，由 Rust 维护（见 controller/services_page.rs）。
 export global ServiceData {
     in property <[ServiceRow]> rows;
+    // 仅本轮成功读到非空数据时，才把空列表解释为筛选未命中。
+    in property <bool> has-source;
+    out property <bool> no-match: self.has-source && (ServiceData.filter != "" || ServiceData.filter-pid > 0) && self.rows.length == 0;
     in-out property <int> selected: -1;
     in-out property <int> sort-key;
     in-out property <bool> descending;
@@ -106,7 +109,15 @@ export component ServicesPage inherits Rectangle {
                 HeaderCell { text: @tr("组"); width: 150px; align: left; resizable: false; active: ServiceData.sort-key == 5; descending: ServiceData.descending; clicked => { ServiceData.sort(5); } }
             }
         }
-        ListView {
+        if ServiceData.no-match: Text {
+            text: @tr("没有匹配的服务");
+            color: Theme.subtle-text;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            vertical-stretch: 1;
+        }
+        if !ServiceData.no-match: ListView {
             vertical-stretch: 1;
             content-width: self.visible-width;
             for row[i] in ServiceData.rows: Rectangle {

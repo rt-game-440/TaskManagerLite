@@ -179,6 +179,9 @@ impl Controller {
         let seq = self.services.issued.get() + 1;
         self.services.issued.set(seq);
         self.services.loading.set(true);
+        if reload && let Some(ui) = self.ui.upgrade() {
+            ui.global::<ServiceData>().set_has_source(false);
+        }
         let list = self.services.list.clone();
         let work = std::thread::Builder::new()
             .name("services".into())
@@ -222,6 +225,7 @@ impl Controller {
             if let Some(ui) = self.ui.upgrade() {
                 let data = ui.global::<ServiceData>();
                 data.set_busy(false);
+                data.set_has_source(false);
                 data.set_note(trf("无法创建后台线程：{0}", &[&e]).into());
             }
         }
@@ -248,6 +252,7 @@ impl Controller {
             return;
         }
         self.services.applied.set(seq);
+        data.set_has_source(result.as_ref().is_ok_and(|entries| !entries.is_empty()));
         match result {
             Ok(entries) => {
                 if self.services.logged.replace(entries.len()) != entries.len() {

@@ -922,6 +922,7 @@ mod tests {
             disk_rate: 0.0,
             gpu_usage: None,
             net_rate: None,
+            exited: false,
             eco_mode: None,
             services: Some(Arc::from(vec!["旧".to_owned()])),
             critical: false,

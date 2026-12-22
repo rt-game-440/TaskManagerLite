@@ -89,6 +89,9 @@ impl Controller {
         let weak = Rc::downgrade(self);
         data.on_refresh(move || {
             if let Some(c) = weak.upgrade() {
+                if let Some(ui) = c.ui.upgrade() {
+                    ui.global::<ConnectionData>().set_has_source(false);
+                }
                 c.log.borrow_mut().line("连接页 重新枚举");
                 c.connections_work();
             }
@@ -142,6 +145,7 @@ impl Controller {
         if let Err(e) = work {
             self.connections.loading.set(false);
             if let Some(ui) = self.ui.upgrade() {
+                ui.global::<ConnectionData>().set_has_source(false);
                 ui.global::<ConnectionData>().set_note(trf("无法创建后台线程：{0}", &[&e]).into());
             }
         }
@@ -156,6 +160,7 @@ impl Controller {
             return;
         }
         self.connections.applied.set(seq);
+        ui.global::<ConnectionData>().set_has_source(result.as_ref().is_ok_and(|entries| !entries.is_empty()));
         let dump = std::env::var_os(DUMP_ENV);
         match result {
             Ok(all) => {
@@ -189,7 +194,7 @@ impl Controller {
 
     /// 当前进程快照的 PID → (进程标识, 进程名)。
     fn process_names(&self) -> Procs {
-        self.state.borrow().snapshot.processes.iter().map(|p| (p.key.pid, (p.key, p.name.clone()))).collect()
+        self.state.borrow().snapshot.processes.iter().filter(|p| !p.exited).map(|p| (p.key.pid, (p.key, p.name.clone()))).collect()
     }
 
     /// 连接行的图标：与进程页共用同一份图标缓存，不额外请求（缓存本来就跟踪快照里的全部进程）。

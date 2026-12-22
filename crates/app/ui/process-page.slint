@@ -308,9 +308,18 @@ component ProcRowView inherits Rectangle {
     callback end-tree();
 
     height: Theme.row-height;
-    background: root.selected ? Theme.selected : root.data.change == 1 ? Theme.row-new : root.data.change == 2 ? Theme.row-exited : touch.has-hover ? Theme.hover : transparent;
+    private property <bool> exited: root.data.change == 2;
+    private property <bool> show-tag: root.exited || root.data.critical;
+    private property <bool> hint-pid: !Columns.show-pid && root.data.hint-pid;
+    // 手动拖窄名称列时把 PID 放到第二行，避免挤掉名称或状态、覆盖旁边的数值。
+    private property <bool> stack-pid: root.hint-pid && Columns.name-eff < (root.show-tag ? 216px : 164px);
+    private property <length> indent: min(root.data.depth * 18px,
+        max(0px, Columns.name-eff - 110px - (root.hint-pid && !root.stack-pid ? 62px : 0px) - (root.show-tag ? 52px : 0px)));
+    background: root.exited ? Theme.row-exited : root.selected ? Theme.selected : root.data.change == 1 ? Theme.row-new : touch.has-hover ? Theme.hover : transparent;
+    border-width: root.selected && root.exited ? 1px : 0px;
+    border-color: Theme.danger-text;
     accessible-role: list-item;
-    accessible-label: root.data.name;
+    accessible-label: root.data.name + (root.data.header ? "" : " PID " + root.data.pid);
     accessible-description: root.data.change == 1 ? @tr("新启动")
         : root.data.change == 2 ? @tr("已退出")
         : root.data.kind == 4 ? @tr("关键进程")
@@ -326,7 +335,6 @@ component ProcRowView inherits Rectangle {
                 title: ProcessMenu.window-activate-title;
                 enabled: ProcessMenu.can-window-activate;
                 activated => {
-                    root.select();
                     ProcessMenu.window-op(0);
                 }
             }
@@ -335,7 +343,6 @@ component ProcRowView inherits Rectangle {
                 title: ProcessMenu.window-maximize-title;
                 enabled: ProcessMenu.can-window-maximize;
                 activated => {
-                    root.select();
                     ProcessMenu.window-op(1);
                 }
             }
@@ -344,7 +351,6 @@ component ProcRowView inherits Rectangle {
                 title: ProcessMenu.window-minimize-title;
                 enabled: ProcessMenu.can-window-minimize;
                 activated => {
-                    root.select();
                     ProcessMenu.window-op(2);
                 }
             }
@@ -353,7 +359,6 @@ component ProcRowView inherits Rectangle {
                 title: ProcessMenu.window-restore-title;
                 enabled: ProcessMenu.can-window-restore;
                 activated => {
-                    root.select();
                     ProcessMenu.window-op(3);
                 }
             }
@@ -362,16 +367,16 @@ component ProcRowView inherits Rectangle {
 
             MenuItem {
                 title: @tr("结束进程");
+                enabled: !root.exited;
                 activated => {
-                    root.select();
                     root.end-process();
                 }
             }
 
             MenuItem {
                 title: @tr("结束进程树");
+                enabled: !root.exited;
                 activated => {
-                    root.select();
                     root.end-tree();
                 }
             }
@@ -380,6 +385,7 @@ component ProcRowView inherits Rectangle {
 
             Menu {
                 title: @tr("设置优先级");
+                enabled: !root.exited;
                 MenuItem {
                     title: @tr("实时");
                     checkable: true;
@@ -498,6 +504,7 @@ component ProcRowView inherits Rectangle {
 
             MenuItem {
                 title: @tr("详细信息…");
+                enabled: !root.exited;
                 activated => {
                     ProcessMenu.show-details();
                 }
@@ -548,6 +555,7 @@ component ProcRowView inherits Rectangle {
 
             MenuItem {
                 title: @tr("在线搜索进程名");
+                enabled: !root.exited;
                 activated => {
                     ProcessMenu.search-online();
                 }
@@ -594,11 +602,12 @@ component ProcRowView inherits Rectangle {
     HorizontalLayout {
         HorizontalLayout {
             width: Columns.name-eff;
-            padding-left: 6px + root.data.depth * 18px;
-            padding-right: 10px;
+            padding-left: 6px + root.indent;
+            padding-right: root.stack-pid ? 4px : 10px;
+            padding-bottom: root.stack-pid ? 12px : 0px;
             spacing: 4px;
 
-            Rectangle {
+            if root.data.has-children || Columns.name-eff >= 160px: Rectangle {
                 width: 18px;
                 expander := TouchArea {
                     enabled: root.data.has-children;
@@ -625,7 +634,7 @@ component ProcRowView inherits Rectangle {
                 }
             }
 
-            Image {
+            if Columns.name-eff >= 160px: Image {
                 y: (parent.height - self.height) / 2;
                 width: 16px;
                 height: 16px;
@@ -641,16 +650,23 @@ component ProcRowView inherits Rectangle {
                 color: Palette.foreground;
             }
 
-            if root.data.critical: Rectangle {
+            if root.hint-pid && !root.stack-pid: Text {
+                text: "PID " + root.data.pid;
+                font-size: 11px;
+                color: Theme.subtle-text;
+                vertical-alignment: center;
+            }
+
+            if root.show-tag: Rectangle {
                 y: (parent.height - self.height) / 2;
                 height: 18px;
                 width: tag.preferred-width + 12px;
                 border-radius: 9px;
                 background: Theme.danger.with-alpha(0.14);
                 tag := Text {
-                    text: @tr("关键");
+                    text: root.exited ? @tr("已退出") : @tr("关键");
                     font-size: 11px;
-                    color: Theme.danger;
+                    color: Theme.danger-text;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -691,6 +707,17 @@ component ProcRowView inherits Rectangle {
         Rectangle {
             horizontal-stretch: 1;
         }
+    }
+
+    if root.stack-pid: Text {
+        x: 6px + root.indent;
+        y: parent.height - 13px;
+        height: 13px;
+        width: Columns.name-eff - self.x;
+        text: "PID " + root.data.pid;
+        font-size: 10px;
+        color: Theme.subtle-text;
+        vertical-alignment: center;
     }
 
     // 类型色条（#80）：行首 3px，不挡鼠标。
@@ -825,12 +852,25 @@ export component ProcessPage inherits Rectangle {
         }
     }
 
+    // 只在名称未滚出左侧、选中行完整可见时允许直接结束。留半个逻辑像素的取整余量。
+    out property <bool> selection-visible: root.selected >= 0
+        && list.content-x >= -0.5px
+        && root.selected * Theme.row-height + list.content-y >= -0.5px
+        && (root.selected + 1) * Theme.row-height + list.content-y <= list.visible-height + 0.5px;
+
+    public function reveal-row(index: int) {
+        list.content-x = 0px;
+        root.ensure-visible(index);
+    }
+
     // 键盘移动选中行后，让它保持在可视范围内。
     public function ensure-visible(index: int) {
         if index * Theme.row-height + list.content-y < 0 {
             list.content-y = -index * Theme.row-height;
         } else if (index + 1) * Theme.row-height + list.content-y > list.visible-height {
-            list.content-y = list.visible-height - (index + 1) * Theme.row-height;
+            // ListView 大跨度跳转按整行定位。只计完整行，避免目标被裁在底边。
+            let count = max(1, floor(list.visible-height / Theme.row-height));
+            list.content-y = (count - index - 1) * Theme.row-height;
         }
     }
 

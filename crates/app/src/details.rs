@@ -122,7 +122,9 @@ pub fn cell(p: &Process, c: DetailColumn, gpu: Option<f32>, net: Option<f64>) ->
     let text =
         |f: fn(&StaticInfo) -> Option<&str>| info.and_then(f).unwrap_or_default().to_string();
     match c {
-        DetailColumn::Status => if n.suspended {
+        DetailColumn::Status => if p.exited {
+            tr("已退出")
+        } else if n.suspended {
             tr("已挂起")
         } else {
             tr("正在运行")
@@ -457,6 +459,7 @@ mod tests {
             disk_rate: 0.0,
             gpu_usage: None,
             net_rate: None,
+            exited: false,
             eco_mode: None,
             services: None,
             critical: false,
@@ -491,6 +494,7 @@ mod tests {
             disk_rate: 0.0,
             gpu_usage: None,
             net_rate: None,
+            exited: false,
             eco_mode: None,
             services: None,
             critical: false,

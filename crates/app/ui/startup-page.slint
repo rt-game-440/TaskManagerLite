@@ -5,6 +5,9 @@ import { HeaderCell } from "process-page.slint";
 export struct StartupRow { icon: image, name: string, publisher: string, source: string, command: string, enabled: bool, admin: bool }
 export global StartupData {
     in property <[StartupRow]> rows;
+    // 仅本轮成功读到非空数据时，才把空列表解释为筛选未命中。
+    in property <bool> has-source;
+    out property <bool> no-match: self.has-source && StartupData.filter != "" && self.rows.length == 0;
     in-out property <int> selected: -1;
     in-out property <int> sort-key;
     in-out property <bool> descending;
@@ -42,7 +45,15 @@ export component StartupPage inherits Rectangle {
                 HeaderCell { text: @tr("来源"); width: 200px; align: left; resizable: false; active: StartupData.sort-key == 3; descending: StartupData.descending; clicked => { StartupData.sort(3); } }
             }
         }
-        ListView {
+        if StartupData.no-match: Text {
+            text: @tr("没有匹配的启动项");
+            color: Theme.subtle-text;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            vertical-stretch: 1;
+        }
+        if !StartupData.no-match: ListView {
             vertical-stretch: 1;
             content-width: self.visible-width;
             for row[i] in StartupData.rows: Rectangle {
@@ -91,7 +102,7 @@ export component StartupPage inherits Rectangle {
             }
         }
     }
-    if root.show-tip && root.hovered >= 0: Rectangle {
+    if root.show-tip && root.hovered >= 0 && root.hovered < StartupData.rows.length: Rectangle {
         x: 20px; y: min(root.hover-y + 4px, root.height - self.height - 8px);
         width: min(620px, root.width - 40px); height: tip.preferred-height + 20px;
         background: Theme.popup; border-width: 1px; border-color: Theme.popup-border; border-radius: 4px;

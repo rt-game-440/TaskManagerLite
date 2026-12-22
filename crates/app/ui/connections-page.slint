@@ -7,6 +7,9 @@ export struct ConnectionRow { icon: image, name: string, pid: int, protocol: str
 // 连接页的数据与回调，由 Rust 维护（见 controller/connections_page.rs）。
 export global ConnectionData {
     in property <[ConnectionRow]> rows;
+    // 仅本轮成功读到非空数据时，才把空列表解释为筛选未命中。
+    in property <bool> has-source;
+    out property <bool> no-match: self.has-source && ConnectionData.filter != "" && self.rows.length == 0;
     in-out property <int> selected: -1;
     // 0 进程名，1 PID，2 协议，3 本地地址，4 远程地址，5 状态。
     in-out property <int> sort-key;
@@ -45,7 +48,15 @@ export component ConnectionsPage inherits Rectangle {
                 HeaderCell { text: @tr("状态"); width: 86px; align: left; resizable: false; active: ConnectionData.sort-key == 5; descending: ConnectionData.descending; clicked => { ConnectionData.sort(5); } }
             }
         }
-        ListView {
+        if ConnectionData.no-match: Text {
+            text: @tr("没有匹配的连接");
+            color: Theme.subtle-text;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            vertical-stretch: 1;
+        }
+        if !ConnectionData.no-match: ListView {
             vertical-stretch: 1;
             content-width: self.visible-width;
             for row[i] in ConnectionData.rows: Rectangle {
