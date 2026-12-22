@@ -401,7 +401,7 @@ impl Controller {
         c.bind_graph_hover(ui);
         ui.set_pinned(settings.always_on_top);
         // 默认的 1 秒与采样线程的初始值一致，无需通知。
-        if settings.interval_index != 1 {
+        if settings.interval_index != settings::DEFAULT_INTERVAL_INDEX {
             ui.set_interval_index(settings.interval_index);
             c.set_interval(settings.interval_index);
         }
@@ -626,12 +626,7 @@ impl Controller {
     }
 
     fn set_interval(&self, index: i32) {
-        let interval = match index {
-            0 => Some(Duration::from_millis(500)),
-            1 => Some(Duration::from_secs(1)),
-            2 => Some(Duration::from_secs(2)),
-            _ => None,
-        };
+        let interval = settings::sampling_interval(index);
         {
             let mut s = self.state.borrow_mut();
             if interval.is_none() || s.paused {

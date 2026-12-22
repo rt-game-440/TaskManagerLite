@@ -8,6 +8,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::{Map, Number, Value};
 use tml_core::{DetailColumn, SortKey, ViewMode};
@@ -17,6 +18,20 @@ use crate::history::Window;
 
 const FILE_NAME: &str = "settings.json";
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
+
+/// 性能页在侧边栏和设置文件中共用的页码。
+pub const PERFORMANCE_PAGE: i32 = 1;
+pub const DEFAULT_INTERVAL_INDEX: i32 = 1;
+
+/// 刷新选项与实际间隔的映射，暂停时不安排定时采样。
+pub fn sampling_interval(index: i32) -> Option<Duration> {
+    match index {
+        0 => Some(Duration::from_millis(500)),
+        1 => Some(Duration::from_secs(1)),
+        2 => Some(Duration::from_secs(2)),
+        _ => None,
+    }
+}
 
 /// 窗口外框位置（物理像素）与客户区大小（逻辑像素，换到不同缩放的显示器上也保持相同的视觉大小）。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -167,7 +182,7 @@ impl Default for Settings {
             window: None,
             details_window: None,
             maximized: false,
-            interval_index: 1,
+            interval_index: DEFAULT_INTERVAL_INDEX,
             view: ViewMode::Flat,
             sort_key: SortKey::Cpu,
             descending: true,
@@ -319,6 +334,15 @@ fn number(v: f32) -> Value {
 }
 
 impl Settings {
+    /// 只为启动时直接可见、正在刷新的性能页提前采集计数器。
+    pub fn performance_start_interval(&self, autostart: bool) -> Option<Duration> {
+        if self.page == PERFORMANCE_PAGE && !self.mini.active && !autostart {
+            sampling_interval(self.interval_index)
+        } else {
+            None
+        }
+    }
+
     /// 从 JSON 文本解析。文本损坏时返回默认值，`bool` 表示解析是否成功。
     pub fn parse(text: &str) -> (Self, bool) {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -377,7 +401,7 @@ impl Settings {
             }
         }
         if let Some(p) = int::<i32>(o, "page")
-            && matches!(p, 0 | 1 | 3..=5)
+            && matches!(p, 0 | PERFORMANCE_PAGE | 3..=5)
         {
             s.page = p;
         }
@@ -645,6 +669,23 @@ mod tests {
 
     fn parse(text: &str) -> Settings {
         Settings::parse(text).0
+    }
+
+    #[test]
+    fn performance_start_uses_the_saved_interval_only_for_a_visible_live_page() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.performance_start_interval(false), None);
+        settings.page = PERFORMANCE_PAGE;
+        for (index, millis) in [(0, 500), (1, 1000), (2, 2000)] {
+            settings.interval_index = index;
+            assert_eq!(settings.performance_start_interval(false), Some(Duration::from_millis(millis)));
+            assert_eq!(settings.performance_start_interval(true), None);
+            settings.mini.active = true;
+            assert_eq!(settings.performance_start_interval(false), None);
+            settings.mini.active = false;
+        }
+        settings.interval_index = 3;
+        assert_eq!(settings.performance_start_interval(false), None);
     }
 
     fn sample() -> Settings {

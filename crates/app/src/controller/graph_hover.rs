@@ -16,10 +16,9 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use super::{Controller, State};
 use crate::history::Hover;
 use crate::hover::{self, Input, Shown};
+use crate::settings::PERFORMANCE_PAGE;
 use crate::{AppWindow, CpuData, GraphHover, ResourceKind};
 
-/// 性能页在侧边栏里的页码。
-const PERFORMANCE_PAGE: i32 = 1;
 /// 钩子默认等多少秒再读（让曲线上有足够的历史）。
 const HOOK_DELAY_SECS: u64 = 12;
 

@@ -1,7 +1,7 @@
 //! 采样器：每调用一次 `sample` 生成一个进程快照和一组系统级指标。
 
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::apps::app_windows;
 use crate::control::is_critical;
@@ -15,6 +15,9 @@ use crate::system::{CpuTimes, DiskCounters, SystemMetrics, cpu_times};
 
 /// 进程承载的服务（#85）的枚举间隔：服务的启停远慢于采样，每个采样间隔都枚举没有必要。
 pub const SERVICE_HOSTS_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// 首次读出物理磁盘和 GPU 的差值前，给计数器留出的累积时间。
+const PERFORMANCE_WARMUP: Duration = Duration::from_millis(150);
 
 /// 一次采样的范围。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,11 +65,40 @@ pub struct Sample {
     pub peaks: crate::Peaks,
 }
 
+/// 提前打开失败时仍保留常规采样的那次机会。没有 GPU 的机器不反复尝试。
+#[derive(Default)]
+enum GpuCounter {
+    #[default]
+    Pending,
+    RetryAt(Instant),
+    Ready(crate::gpu::GpuProbe),
+    Unavailable,
+}
+
+impl GpuCounter {
+    fn open_if_due(
+        &mut self,
+        now: Instant,
+        retry_at: Option<Instant>,
+        open: impl FnOnce() -> Option<crate::gpu::GpuProbe>,
+    ) {
+        let fallback = match self {
+            Self::Pending => retry_at,
+            Self::RetryAt(at) if now >= *at => None,
+            _ => return,
+        };
+        *self = match open() {
+            Some(probe) => Self::Ready(probe),
+            None => fallback.map_or(Self::Unavailable, Self::RetryAt),
+        };
+    }
+}
+
 #[derive(Default)]
 pub struct Sampler {
-    gpu: Option<crate::gpu::GpuProbe>,
-    gpu_tried: bool,
+    gpu: GpuCounter,
     physical: Option<crate::disks::PhysicalCounters>,
+    performance_ready_at: Option<Instant>,
     query: ProcessQuery,
     baseline: Baseline,
     cpu: CpuTimes,
@@ -144,6 +176,32 @@ impl Sampler {
 
     pub fn sample_scope(&mut self, scope: Scope) -> Sample {
         self.sample_with(scope, ProcessQuery::query)
+    }
+
+    fn open_performance_counters(&mut self, now: Instant, retry_at: Option<Instant>) {
+        if self.physical.is_none() {
+            self.physical = crate::disks::PhysicalCounters::open();
+        }
+        self.gpu.open_if_due(now, retry_at, crate::gpu::GpuProbe::open);
+    }
+
+    /// 直接打开性能页时，首份快照发出后立即建立物理磁盘和 GPU 的基线。
+    /// 提前打开 GPU 失败时，至少等到原定的采样间隔过去再重试。
+    pub fn prime_performance_counters(&mut self, interval: Duration) {
+        let now = Instant::now();
+        self.open_performance_counters(now, Some(now + interval));
+        if let Some(probe) = &mut self.physical {
+            probe.sample();
+        }
+        if let GpuCounter::Ready(probe) = &mut self.gpu {
+            probe.sample(false);
+        }
+        self.performance_ready_at = Some(Instant::now() + PERFORMANCE_WARMUP);
+    }
+
+    /// 首次补采的最早时刻。此期间仍可手动刷新其他指标，不重置正在累积的基线。
+    pub fn performance_ready_at(&self) -> Option<Instant> {
+        self.performance_ready_at
     }
 
     fn sample_with(
@@ -233,21 +291,25 @@ impl Sampler {
             }
         };
 
-        if !first && self.physical.is_none() {
-            self.physical = crate::disks::PhysicalCounters::open();
+        let ready = self.performance_ready_at.is_none_or(|at| now >= at);
+        if ready {
+            self.performance_ready_at = None;
+            if !first {
+                self.open_performance_counters(now, None);
+            }
         }
         let disks = self
             .physical
             .as_mut()
+            .filter(|_| ready)
             .map(|p| p.sample())
             .unwrap_or_default();
-        if !first && !self.gpu_tried {
-            self.gpu_tried = true;
-            self.gpu = crate::gpu::GpuProbe::open();
-        }
         // 进程级 GPU 占用只在需要且有新进程快照时从同一份 PDH 读数里聚合，不新增采集源。
         let per_process_gpu = full && self.track_gpu_processes;
-        let (gpus, process_gpu) = self.gpu.as_mut().map_or_else(Default::default, |p| p.sample(per_process_gpu));
+        let (gpus, process_gpu) = match &mut self.gpu {
+            GpuCounter::Ready(probe) if ready => probe.sample(per_process_gpu),
+            _ => Default::default(),
+        };
         if per_process_gpu {
             crate::gpu::apply_usage(&mut snapshot.processes, process_gpu.as_ref());
         }
@@ -257,7 +319,7 @@ impl Sampler {
         if full && self.track_service_hosts {
             self.apply_service_hosts(&mut snapshot.processes, now);
         }
-        let networks = self.net.sample(elapsed);
+        let networks = self.net.sample();
         // 汇总保持物理网卡口径，虚拟隧道与承载它的物理网卡不能重复累加。
         let net_recv = networks.iter().filter(|n| n.hardware).filter_map(|n| n.recv).sum();
         let net_send = networks.iter().filter(|n| n.hardware).filter_map(|n| n.send).sum();
@@ -374,6 +436,52 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn early_gpu_failure_preserves_one_attempt_at_the_normal_interval() {
+        let now = Instant::now();
+        for interval in [500, 1000, 2000] {
+            let retry_at = now + Duration::from_millis(interval);
+            let mut gpu = GpuCounter::default();
+            gpu.open_if_due(now, Some(retry_at), || None);
+            assert!(matches!(gpu, GpuCounter::RetryAt(at) if at == retry_at));
+            for at in [now + PERFORMANCE_WARMUP, retry_at - Duration::from_millis(1)] {
+                gpu.open_if_due(at, None, || panic!("补采或手动刷新不能消耗常规重试"));
+            }
+            gpu.open_if_due(retry_at, None, || None);
+            assert!(matches!(gpu, GpuCounter::Unavailable));
+            gpu.open_if_due(retry_at + Duration::from_secs(10), None, || panic!("常规失败后不再重试"));
+        }
+    }
+
+    #[test]
+    fn normal_gpu_failure_does_not_retry() {
+        let mut gpu = GpuCounter::default();
+        let now = Instant::now();
+        gpu.open_if_due(now, None, || None);
+        assert!(matches!(gpu, GpuCounter::Unavailable));
+        gpu.open_if_due(now + Duration::from_secs(1), None, || panic!("普通启动仍只尝试一次"));
+    }
+
+    #[test]
+    fn early_refresh_keeps_pending_counters_until_the_deadline() {
+        let mut s = Sampler::default();
+        s.sample();
+        // 用可控的截止时刻代替实际等待，不要求测试机有可用的 GPU。
+        let deadline = Instant::now() + Duration::from_secs(60);
+        s.performance_ready_at = Some(deadline);
+        for scope in [Scope::Full, Scope::Metrics] {
+            let sample = s.sample_scope(scope);
+            assert_eq!(sample.processes_fresh, scope == Scope::Full);
+            assert!(sample.gpus.is_empty() && sample.disks.is_empty());
+            assert!(matches!(s.gpu, GpuCounter::Pending));
+            assert_eq!(s.performance_ready_at(), Some(deadline));
+        }
+        s.performance_ready_at = Some(Instant::now());
+        s.sample_scope(Scope::Metrics);
+        assert_eq!(s.performance_ready_at(), None);
+        assert!(!matches!(s.gpu, GpuCounter::Pending));
+    }
 
     #[test]
     fn failed_query_preserves_process_baseline_but_empty_success_replaces_it() {

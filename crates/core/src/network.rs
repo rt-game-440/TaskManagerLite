@@ -1,5 +1,6 @@
 //! 活动网卡（含虚拟网卡）：以 LUID 为稳定标识，独立维护累计字节基线。
 use std::collections::HashMap;
+use std::time::Instant;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::NetworkManagement::{IpHelper::*, WiFi::*};
 
@@ -42,6 +43,7 @@ pub struct NetworkAdapter {
 #[derive(Default)]
 pub(crate) struct NetworkProbe {
     previous: HashMap<u64, (u64, u64)>,
+    last_read: Option<Instant>,
 }
 
 fn delta(
@@ -69,13 +71,20 @@ fn wide(value: &[u16]) -> String {
 }
 
 impl NetworkProbe {
-    pub fn sample(&mut self, elapsed: f64) -> Vec<NetworkAdapter> {
+    fn read_interval(&mut self, now: Instant) -> f64 {
+        self.last_read.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f64())
+    }
+
+    pub fn sample(&mut self) -> Vec<NetworkAdapter> {
         unsafe {
             let mut table = std::ptr::null_mut();
             if GetIfTable2(&mut table).is_err() || table.is_null() {
                 self.previous.clear();
+                self.last_read = None;
                 return vec![];
             }
+            // 计数来自同一张接口表。在查询地址、Wi-Fi 等信息前打点，避免其他探针的初始化耗时影响速率。
+            let elapsed = self.read_interval(Instant::now());
             let mut size = 0;
             let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
             GetAdaptersAddresses(0, flags, None, None, &mut size);
@@ -210,17 +219,30 @@ mod tests {
     #[test]
     fn live_enumeration_has_unique_ids_and_independent_baselines() {
         let mut probe = NetworkProbe::default();
-        let first = probe.sample(0.0);
+        let first = probe.sample();
         let ids: std::collections::HashSet<_> = first.iter().map(|n| &n.id).collect();
         assert_eq!(ids.len(), first.len());
         assert!(first.iter().all(|n| n.recv.is_none() && n.send.is_none()));
-        let second = probe.sample(1.0);
+        let second = probe.sample();
         for n in second {
             if ids.contains(&n.id) {
                 assert!(n.recv.is_some_and(|v| v.is_finite() && v >= 0.0));
                 assert!(n.send.is_some_and(|v| v.is_finite() && v >= 0.0));
             }
         }
+    }
+    #[test]
+    fn rates_follow_interface_read_times_even_when_startup_work_varies() {
+        use std::time::Duration;
+        let mut probe = NetworkProbe::default();
+        let start = Instant::now();
+        // 两轮起点相隔 150 ms，读表前的工作分别用时 10 和 60 ms，实际计数窗口为 200 ms。
+        assert_eq!(probe.read_interval(start + Duration::from_millis(10)), 0.0);
+        let at = start + Duration::from_millis(150 + 60);
+        let elapsed = probe.read_interval(at);
+        assert_eq!(delta(Some((100, 200)), (300, 300), elapsed), (Some(1000.0), Some(500.0)));
+        let elapsed = probe.read_interval(at);
+        assert_eq!(delta(Some((300, 300)), (300, 400), elapsed), (None, None));
     }
     #[test]
     fn baselines_are_required_and_resets_are_gaps() {

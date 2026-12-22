@@ -1,9 +1,12 @@
 //! 采样线程：按采样间隔生成快照，交给界面线程。窗口不可见时默认停止采样；开启“后台继续采样”后只采系统指标；用户暂停时不采样。
 
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tml_core::{Sample, Sampler, Scope};
+
+use crate::details;
+use crate::settings::{self, Settings};
 
 pub enum Command {
     /// 立即补采一次（例如结束进程之后）。
@@ -50,6 +53,38 @@ pub fn plan(visible: bool, mini: bool, background: bool, paused: bool) -> Plan {
     }
 }
 
+struct Schedule {
+    visible: bool,
+    mini: bool,
+    background: bool,
+    interval: Option<Duration>,
+}
+
+impl Schedule {
+    fn regular(&self) -> Plan {
+        plan(self.visible, self.mini, self.background, self.interval.is_none())
+    }
+
+    fn due(&self, now: Instant, ready_at: Option<Instant>, forced: bool) -> Plan {
+        // F5 等显式请求在暂停和预热期间也立即响应。未就绪的计数器由采样器保护。
+        if forced && self.visible {
+            return plan(true, self.mini, self.background, false);
+        }
+        if ready_at.is_some_and(|at| now < at) {
+            return Plan::Idle;
+        }
+        self.regular()
+    }
+
+    fn wait(&self, now: Instant, ready_at: Option<Instant>) -> Option<Duration> {
+        if self.regular() == Plan::Idle {
+            return None;
+        }
+        // 进入迷你模式、切到后台和手动刷新都不改变首次自动补采的时刻。
+        ready_at.map(|at| at.saturating_duration_since(now)).or(self.interval)
+    }
+}
+
 #[derive(Clone)]
 pub struct SamplerHandle {
     tx: Sender<Command>,
@@ -68,22 +103,25 @@ impl SamplerHandle {
     }
 }
 
-/// `track_apps`：一开始就枚举应用窗口（设置里的视图模式是分组时，第一个快照就要带上）。
-/// `track_gpu`：设置里已显示 GPU 列，第一个快照就要带上进程级 GPU 占用。
-/// `track_eco`：设置里已显示“效率模式”列，第一个快照就要带上效率模式状态。
-/// `track_services`：设置里已显示“服务”列，第一个快照就要带上进程承载的服务。
-/// `accurate_disk`：设置里开启了 ETW 磁盘速率。
-/// `background`：设置里开启了后台继续采样（窗口不可见时只采系统指标）。
+/// 根据启动时的视图和可见列配置第一份快照。直接打开性能页时尽早补齐计数器读数。
 /// `deliver` 在采样线程上调用，负责把快照投递到界面线程。
 pub fn spawn(
-    track_apps: bool,
-    track_gpu: bool,
-    track_eco: bool,
-    track_services: bool,
-    accurate_disk: bool,
-    background: bool,
+    settings: &Settings,
+    autostart: bool,
     deliver: impl Fn(Sample) + Send + 'static,
 ) -> SamplerHandle {
+    let track_apps = settings.view == tml_core::ViewMode::Group;
+    let track_gpu = details::needs_gpu(&settings.details);
+    let track_eco = details::needs_eco(&settings.details);
+    let track_services = details::needs_services(&settings.details) || settings.row_marks;
+    let accurate_disk = settings.accurate_disk_io;
+    let mut prime = settings.performance_start_interval(autostart);
+    let mut schedule = Schedule {
+        visible: true,
+        mini: false,
+        background: settings.background_sampling,
+        interval: settings::sampling_interval(settings::DEFAULT_INTERVAL_INDEX),
+    };
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("sampler".into())
@@ -94,42 +132,36 @@ pub fn spawn(
             sampler.track_eco_mode(track_eco);
             sampler.track_service_hosts(track_services);
             sampler.set_accurate_disk(accurate_disk);
-            let mut interval = Some(Duration::from_secs(1));
-            let mut visible = true;
-            let mut background = background;
-            let mut mini = false;
-            // 暂停时收到 Wake 也补采一次，让结束进程的结果能反映到列表上。
             let mut forced = false;
             loop {
-                let plan = plan(visible, mini, background, interval.is_none());
-                let active = plan != Plan::Idle;
-                match plan {
-                    Plan::Full => deliver(sampler.sample()),
+                match schedule.due(Instant::now(), sampler.performance_ready_at(), forced) {
+                    Plan::Full => {
+                        deliver(sampler.sample());
+                        if let Some(interval) = prime.take() {
+                            sampler.prime_performance_counters(interval);
+                        }
+                    }
                     Plan::MetricsOnly => deliver(sampler.sample_scope(Scope::Metrics)),
-                    // 迷你模式只显示系统指标，补采也不需要进程快照。
-                    Plan::Idle if forced && visible && mini => deliver(sampler.sample_scope(Scope::Metrics)),
-                    Plan::Idle if forced && visible => deliver(sampler.sample()),
                     Plan::Idle => {}
                 }
                 forced = false;
-                let cmd = match (active, interval) {
-                    (true, Some(d)) => match rx.recv_timeout(d) {
+                let cmd = match schedule.wait(Instant::now(), sampler.performance_ready_at()) {
+                    Some(d) => match rx.recv_timeout(d) {
                         Ok(c) => c,
                         Err(RecvTimeoutError::Timeout) => continue,
                         Err(RecvTimeoutError::Disconnected) => return,
                     },
-                    _ => match rx.recv() {
+                    None => match rx.recv() {
                         Ok(c) => c,
                         Err(_) => return,
                     },
                 };
-                // 收到任何命令都会立即补采一次（若处于活动状态），并重新开始计时。
                 match cmd {
                     Command::Wake => forced = true,
-                    Command::Interval(d) => interval = d,
-                    Command::Visible(v) => visible = v,
-                    Command::Background(on) => background = on,
-                    Command::Mini(on) => mini = on,
+                    Command::Interval(d) => schedule.interval = d,
+                    Command::Visible(v) => schedule.visible = v,
+                    Command::Background(on) => schedule.background = on,
+                    Command::Mini(on) => schedule.mini = on,
                     Command::AccurateDisk(on) => sampler.set_accurate_disk(on),
                     Command::Gpu(on) => {
                         sampler.track_gpu_processes(on);
@@ -161,6 +193,66 @@ pub fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_refresh_does_not_move_the_first_automatic_sample() {
+        let now = Instant::now();
+        let remaining = Duration::from_millis(135);
+        let at = now + remaining;
+        let mut schedule = Schedule {
+            visible: true,
+            mini: false,
+            background: false,
+            interval: Some(Duration::from_secs(1)),
+        };
+        assert_eq!(schedule.due(now, Some(at), false), Plan::Idle);
+        assert_eq!(schedule.due(now, Some(at), true), Plan::Full);
+        assert_eq!(schedule.wait(now, Some(at)), Some(remaining));
+        schedule.interval = Some(Duration::from_secs(2));
+        assert_eq!(schedule.wait(now, Some(at)), Some(remaining));
+        assert_eq!(schedule.due(at, Some(at), false), Plan::Full);
+        assert_eq!(schedule.wait(at, None), Some(Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn mini_and_background_sampling_respect_the_same_warmup() {
+        let now = Instant::now();
+        let remaining = Duration::from_millis(100);
+        let at = now + remaining;
+        for (visible, mini, background) in [(true, true, false), (false, false, true)] {
+            let mut schedule = Schedule {
+                visible, mini, background, interval: Some(Duration::from_millis(500)),
+            };
+            assert_eq!(schedule.due(now, Some(at), false), Plan::Idle);
+            assert_eq!(schedule.wait(now, Some(at)), Some(remaining));
+            assert_eq!(schedule.due(at, Some(at), false), Plan::MetricsOnly);
+            schedule.interval = None;
+            assert_eq!(schedule.due(at, Some(at), false), Plan::Idle);
+            assert_eq!(schedule.wait(at, Some(at)), None);
+            let manual = if visible { Plan::MetricsOnly } else { Plan::Idle };
+            assert_eq!(schedule.due(now, Some(at), true), manual);
+        }
+    }
+
+    #[test]
+    fn hidden_window_waits_for_visibility_without_losing_the_deadline() {
+        let now = Instant::now();
+        let at = now + Duration::from_millis(100);
+        let mut schedule = Schedule {
+            visible: false,
+            mini: false,
+            background: false,
+            interval: Some(Duration::from_secs(1)),
+        };
+        assert_eq!(schedule.wait(now, Some(at)), None);
+        assert_eq!(schedule.due(at, Some(at), false), Plan::Idle);
+        schedule.visible = true;
+        assert_eq!(schedule.due(now, Some(at), false), Plan::Idle);
+        assert_eq!(schedule.due(at, Some(at), false), Plan::Full);
+        schedule.interval = None;
+        assert_eq!(schedule.due(now, Some(at), true), Plan::Full);
+        assert_eq!(schedule.wait(now, Some(at)), None);
+    }
 
     #[test]
     fn visible_samples_fully_regardless_of_background() {

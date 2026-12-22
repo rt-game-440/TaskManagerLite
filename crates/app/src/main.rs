@@ -113,7 +113,8 @@ fn main() -> Result<(), slint::PlatformError> {
         placement::apply(&ui, &loaded);
     }
     log.line(format!("窗口组件创建 {:.1} ms", tml_core::ms_since_process_start()));
-    let sampler = sampling::spawn(loaded.view == tml_core::ViewMode::Group, details::needs_gpu(&loaded.details), details::needs_eco(&loaded.details), details::needs_services(&loaded.details) || loaded.row_marks, loaded.accurate_disk_io, loaded.background_sampling, |sample| {
+    let autostart = std::env::args().any(|a| a == tml_core::AUTOSTART_ARG);
+    let sampler = sampling::spawn(&loaded, autostart, |sample| {
         let _ = slint::invoke_from_event_loop(move || {
             CONTROLLER.with(|c| {
                 if let Some(c) = c.borrow().as_ref() {
@@ -244,7 +245,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     // 窗口隐藏到托盘后，“最后一个窗口关闭”不再结束事件循环，退出统一走 `quit_event_loop`。
-    controller.start(std::env::args().any(|a| a == tml_core::AUTOSTART_ARG))?;
+    controller.start(autostart)?;
     slint::run_event_loop_until_quit()?;
     ui.hide()?;
     controller.remove_tray();
