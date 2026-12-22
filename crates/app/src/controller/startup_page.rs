@@ -91,7 +91,7 @@ impl Controller {
                             return;
                         };
                         let Some(ui) = c.ui.upgrade() else { return };
-                        ui.global::<StartupData>().set_has_source(errors.is_empty() && !entries.is_empty());
+                        ui.global::<StartupData>().set_has_source(!entries.is_empty());
                         *c.startup_all.borrow_mut() = entries.into_iter().zip(icons).collect();
                         c.show_startup(Some(note));
                         ui.global::<StartupData>().set_busy(false);

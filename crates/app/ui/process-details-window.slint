@@ -196,7 +196,7 @@ export component ProcessDetailsWindow inherits Window {
                 content-width: self.visible-width;
                 for row[i] in root.modules: Rectangle {
                     height: Theme.row-height;
-                    background: touch.has-hover ? Theme.hover : transparent;
+                    background: (touch.has-hover || path-touch.has-hover) ? Theme.hover : transparent;
                     touch := TouchArea { }
                     HorizontalLayout {
                         padding-left: 8px; spacing: 8px;
@@ -236,7 +236,7 @@ export component ProcessDetailsWindow inherits Window {
                                     color: Palette.foreground;
                                 }
                             }
-                            TouchArea {
+                            path-touch := TouchArea {
                                 changed has-hover => {
                                     if self.has-hover {
                                         root.hovered = i;

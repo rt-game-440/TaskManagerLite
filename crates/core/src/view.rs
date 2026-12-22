@@ -218,6 +218,10 @@ pub fn adopts_descendants(p: &Process) -> bool {
     !p.name.eq_ignore_ascii_case("explorer.exe")
 }
 
+fn is_live_app(p: &Process, apps: &HashSet<u32>) -> bool {
+    !p.exited && apps.contains(&p.key.pid)
+}
+
 /// 每个进程所属的组。有窗口的进程是应用；其余进程跟随父进程的组（后代归入应用），
 /// 没有父进程（孤儿进程）或父进程不收纳后代时属于后台进程。
 fn group_of(procs: &[Process], parents: &[Option<usize>], apps: &HashSet<u32>) -> Vec<Group> {
@@ -228,10 +232,10 @@ fn group_of(procs: &[Process], parents: &[Option<usize>], apps: &HashSet<u32>) -
         let mut cur = Some(start);
         while let Some(c) = cur.filter(|&c| group[c].is_none()) {
             chain.push(c);
-            cur = if !procs[c].exited && apps.contains(&procs[c].key.pid) { None } else { parents[c] };
+            cur = if is_live_app(&procs[c], apps) { None } else { parents[c] };
         }
         while let Some(c) = chain.pop() {
-            group[c] = Some(if !procs[c].exited && apps.contains(&procs[c].key.pid) {
+            group[c] = Some(if is_live_app(&procs[c], apps) {
                 Group::Apps
             } else {
                 match parents[c] {
@@ -268,7 +272,7 @@ pub fn build_group_view(snapshot: &ProcessSnapshot, apps: &HashSet<u32>, opts: &
     let mut children = vec![Vec::new(); procs.len()];
     let mut roots = Vec::new();
     for i in (0..procs.len()).filter(|&i| in_group(i, Group::Apps)) {
-        if apps.contains(&procs[i].key.pid) {
+        if is_live_app(&procs[i], apps) {
             roots.push(i);
         } else if let Some(p) = parents[i] {
             children[p].push(i);
@@ -282,7 +286,7 @@ pub fn build_group_view(snapshot: &ProcessSnapshot, apps: &HashSet<u32>, opts: &
             while let Some(c) = cur.filter(|&c| in_group(c, Group::Apps) && !keep[c]) {
                 keep[c] = true;
                 // 应用进程是根，不再向上（它的父进程不属于应用树）。
-                cur = if !procs[c].exited && apps.contains(&procs[c].key.pid) { None } else { parents[c] };
+                cur = if is_live_app(&procs[c], apps) { None } else { parents[c] };
             }
         }
     }
