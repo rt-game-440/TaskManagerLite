@@ -116,7 +116,7 @@ pub struct Settings {
     pub view: ViewMode,
     pub sort_key: SortKey,
     pub descending: bool,
-    /// 0 = 进程，1 = 性能，3 = 启动项。设置页（2）不记录：恢复其之前的页面。
+    /// 0 = 进程，1 = 性能，3 = 启动项，4 = 服务，5 = 连接。设置页（2）不记录：恢复其之前的页面。
     pub page: i32,
     /// 性能页选中的资源实例 id（`cpu`、`memory`、`disk`、`network`……）。
     pub resource: String,
@@ -377,7 +377,7 @@ impl Settings {
             }
         }
         if let Some(p) = int::<i32>(o, "page")
-            && matches!(p, 0 | 1 | 3 | 4)
+            && matches!(p, 0 | 1 | 3..=5)
         {
             s.page = p;
         }
@@ -861,7 +861,7 @@ mod tests {
     #[test]
     fn 类型不对的字段逐项回退() {
         let s = parse(
-            r#"{"tree": "yes", "view": 5, "interval_index": "2", "page": 5, "resource": 3,
+            r#"{"tree": "yes", "view": 5, "interval_index": "2", "page": 6, "resource": 3,
                 "sort": {"key": 7, "descending": "no"},
                 "window": {"x": 1, "y": 2, "width": "wide", "height": 3},
                 "columns": {"pid": "x", "cpu": 100, "memory": null}, "accurate_disk_io": "yes", "always_on_top": 1}"#,

@@ -9,7 +9,7 @@ export struct ThreadRow { tid: string, priority: string, state: string, cpu: str
 export struct HandleRow { kind: string, name: string, value: string, access: string }
 
 // 已加载模块的一行（#74）。
-export struct ModuleRow { name: string, path: string, base: string, size: string, description: string, company: string }
+export struct ModuleRow { name: string, path: string, folder: string, base: string, size: string, description: string, company: string }
 
 // 进程详情窗口（#74）：顶部页签：模块（#74）、线程（#90）、句柄（#91）。
 // 数据由 Rust 在窗口打开期间定时刷新（见 controller/process_details.rs）。
@@ -22,6 +22,19 @@ export component ProcessDetailsWindow inherits Window {
     default-font-family: "Microsoft YaHei UI";
     default-font-size: 13px;
     background: Theme.surface;
+
+    private property <int> hovered: -1;
+    private property <length> hover-y;
+    private property <bool> show-tip;
+    out property <string> module-tip: root.tab == 0 && root.error == "" && root.show-tip
+        && root.hovered >= 0 && root.hovered < root.modules.length ? root.modules[root.hovered].path : "";
+    changed hovered => { root.show-tip = false; }
+    changed tab => { root.hovered = -1; }
+    Timer {
+        interval: 500ms;
+        running: root.hovered >= 0 && !root.show-tip;
+        triggered => { root.show-tip = true; }
+    }
 
     // 标题行：进程名与 PID。
     in property <string> heading;
@@ -181,14 +194,57 @@ export component ProcessDetailsWindow inherits Window {
             ListView {
                 vertical-stretch: 1;
                 content-width: self.visible-width;
-                for row in root.modules: Rectangle {
+                for row[i] in root.modules: Rectangle {
                     height: Theme.row-height;
                     background: touch.has-hover ? Theme.hover : transparent;
                     touch := TouchArea { }
                     HorizontalLayout {
                         padding-left: 8px; spacing: 8px;
                         Text { width: root.widths[0]; text: row.name; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { min-width: 160px; horizontal-stretch: 1; text: row.path; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
+                        Rectangle {
+                            min-width: 160px;
+                            horizontal-stretch: 1;
+                            clip: true;
+                            // 能放下时显示完整路径，否则给文件名留足空间，末级目录按剩余宽度省略。
+                            full := Text {
+                                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                                text: row.path;
+                                visible: self.preferred-width <= parent.width;
+                                vertical-alignment: center;
+                                color: Palette.foreground;
+                            }
+                            if !full.visible: Rectangle {
+                                accessible-role: text;
+                                accessible-label: row.path;
+                                // 在几何属性中量宽，避免绘制文字时重入软件渲染器。
+                                folder := Text {
+                                    x: 0px;
+                                    width: min(self.preferred-width, max(15px, parent.width - file.preferred-width));
+                                    height: parent.height;
+                                    text: row.folder == "" ? "…" : "…\\" + row.folder;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                    color: Palette.foreground;
+                                }
+                                file := Text {
+                                    x: folder.width;
+                                    width: parent.width - self.x;
+                                    height: parent.height;
+                                    text: "\\" + row.name;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                    color: Palette.foreground;
+                                }
+                            }
+                            TouchArea {
+                                changed has-hover => {
+                                    if self.has-hover {
+                                        root.hovered = i;
+                                        root.hover-y = self.absolute-position.y;
+                                    } else if root.hovered == i { root.hovered = -1; }
+                                }
+                            }
+                        }
                         Text { width: root.widths[1]; text: row.base; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
                         Text { width: root.widths[2]; text: row.size; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
                         Text { width: root.widths[3]; text: row.description; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
@@ -196,6 +252,24 @@ export component ProcessDetailsWindow inherits Window {
                     }
                 }
             }
+        }
+    }
+    if root.module-tip != "": Rectangle {
+        x: min(8px + root.widths[0], root.width - self.width - 8px);
+        y: root.hover-y + Theme.row-height + self.height + 8px <= root.height
+            ? root.hover-y + Theme.row-height + 4px : max(4px, root.hover-y - self.height - 4px);
+        width: min(root.width - 32px, path-measure.preferred-width + 24px);
+        height: tip.preferred-height + 20px;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.popup-border;
+        border-radius: 4px;
+        path-measure := Text { visible: false; text: root.module-tip; }
+        tip := Text {
+            x: 10px; y: 10px; width: parent.width - 20px;
+            wrap: char-wrap;
+            color: Palette.foreground;
+            text: path-measure.text;
         }
     }
 }

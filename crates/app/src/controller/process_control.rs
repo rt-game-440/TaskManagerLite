@@ -40,14 +40,14 @@ pub fn eco_restore_target(current: Option<PriorityClass>, remembered: Option<Pri
 }
 
 /// “效率模式”菜单项的状态。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EcoMenu {
     /// 系统不支持（Windows 10 1709 以下）时整项隐藏。
     pub visible: bool,
     pub enabled: bool,
     pub checked: bool,
-    /// 置灰原因；`Some(true)` 为系统关键进程或本程序自身，`Some(false)` 为没有权限。
-    pub disabled_reason: Option<bool>,
+    /// 保留探测失败的原因，区分已退出、受保护与没有权限。
+    pub disabled_reason: Option<ProcessControlError>,
 }
 
 /// 由系统支持情况、进程是否关键 / 受保护与探测结果得出菜单状态（纯函数）。
@@ -61,24 +61,23 @@ pub fn eco_menu(
         return EcoMenu { visible: false, enabled: false, checked: false, disabled_reason: None };
     }
     if protected {
-        return EcoMenu { visible: true, enabled: false, checked: false, disabled_reason: Some(true) };
+        return EcoMenu { visible: true, enabled: false, checked: false, disabled_reason: Some(ProcessControlError::Protected) };
     }
     match state {
-        Ok(s) if s.modify.is_ok() => EcoMenu {
+        Ok(s) => EcoMenu {
             visible: true,
-            enabled: true,
+            enabled: s.modify.is_ok(),
             checked: s.eco == Some(true),
-            disabled_reason: None,
+            disabled_reason: s.modify.as_ref().err().cloned(),
         },
-        Ok(s) => EcoMenu { visible: true, enabled: false, checked: s.eco == Some(true), disabled_reason: Some(false) },
-        Err(_) => EcoMenu { visible: true, enabled: false, checked: false, disabled_reason: Some(false) },
+        Err(e) => EcoMenu { visible: true, enabled: false, checked: false, disabled_reason: Some(e.clone()) },
     }
 }
 
 /// 应用行的批量操作口径与“结束进程树”一致：该应用及其全部后代；桌面外壳 explorer.exe 不收纳后代，
 /// 只作用于它自己。效率模式（#68）与挂起 / 恢复（#67）共用，再各自按规则过滤。纯函数便于单测。
 pub fn app_row_keys(snapshot: &tml_core::ProcessSnapshot, root: ProcessKey, is_app_row: bool) -> Vec<ProcessKey> {
-    match snapshot.processes.iter().find(|p| p.key == root) {
+    match snapshot.processes.iter().find(|p| !p.exited && p.key == root) {
         Some(p) if is_app_row && tml_core::adopts_descendants(p) => tml_core::tree_from(snapshot, root),
         Some(_) => vec![root],
         None => Vec::new(),
@@ -190,7 +189,7 @@ impl Controller {
         menu.set_eco_visible(eco.visible);
         menu.set_can_eco(eco.enabled);
         menu.set_eco_checked(eco.checked);
-        menu.set_eco_title(texts::eco_menu_title(eco.disabled_reason).into());
+        menu.set_eco_title(texts::eco_menu_title(eco.disabled_reason.as_ref()).into());
         menu.set_can_set_priority(m.can_set_priority);
         menu.set_can_set_affinity(m.can_set_affinity);
         menu.set_priority(m.priority);
@@ -464,6 +463,7 @@ mod tests {
             disk_rate: 0.0,
             gpu_usage: None,
             net_rate: None,
+            exited: false,
             eco_mode: None,
             services: None,
             critical,
@@ -494,7 +494,7 @@ mod tests {
         // 关键进程 / 自身：置灰并给出“关键”原因。
         let m = eco_menu(true, true, &ok);
         assert!(m.visible && !m.enabled && !m.checked);
-        assert_eq!(m.disabled_reason, Some(true));
+        assert_eq!(m.disabled_reason, Some(ProcessControlError::Protected));
         // 无权限：置灰，原因为没有权限，仍显示当前状态的勾选。
         let denied = Ok(ControlState {
             priority: None,
@@ -505,11 +505,13 @@ mod tests {
         });
         let m = eco_menu(true, false, &denied);
         assert!(m.visible && !m.enabled && !m.checked);
-        assert_eq!(m.disabled_reason, Some(false));
+        assert_eq!(m.disabled_reason, Some(ProcessControlError::AccessDenied));
+        assert!(texts::eco_menu_title(m.disabled_reason.as_ref()).contains("没有权限"));
         // 进程已退出：置灰。
         let m = eco_menu(true, false, &Err(ProcessControlError::Gone));
         assert!(m.visible && !m.enabled);
-        assert!(texts::eco_menu_title(None) == "效率模式" && texts::eco_menu_title(m.disabled_reason).contains("没有权限"));
+        assert_eq!(texts::eco_menu_title(None), "效率模式");
+        assert_eq!(texts::eco_menu_title(m.disabled_reason.as_ref()), "效率模式（进程已退出）");
     }
 
     #[test]

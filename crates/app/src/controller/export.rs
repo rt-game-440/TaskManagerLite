@@ -522,6 +522,7 @@ mod tests {
             disk_rate: 0.0,
             gpu_usage: None,
             net_rate: None,
+            exited: false,
             eco_mode: None,
             services: None,
             critical: false,
@@ -747,6 +748,58 @@ mod tests {
         let usage: Vec<_> = rows.iter().filter(|r| r[2] == "gpu:0" && r[0] == "当前").collect();
         assert_eq!(usage.len(), 3);
         assert!(usage.iter().all(|r| r[6].is_empty()));
+    }
+
+    #[test]
+    fn whitebox_narrow_group_export_preserves_filter_depth_and_totals() {
+        let mut snap = snapshot();
+        snap.processes.push(proc(13, 10, 8, "other.exe", 4.0));
+        let mut options = opts(ViewMode::Group);
+        options.filter = "GRAND".into();
+        let mut header = titles();
+        header.pid = None;
+        let view = export_view(&snap, Some(&HashSet::from([10])), &options).unwrap();
+        let table = process_table(&snap, &view, options.mode, &[], &header);
+        assert!(!table.header.iter().any(|name| name == "PID"));
+        assert!(table.rows.iter().all(|(_, row)| row.len() == table.header.len()));
+        let rows: Vec<_> = table.rows.iter().map(|(key, row)| (key.pid, row[1].as_str(), row[2].as_str())).collect();
+        assert_eq!(rows, [(10, "0", "app.exe"), (11, "1", "child.exe"), (12, "2", "grand.exe")]);
+        // 搜索隐藏了兄弟进程，但不能把它的 CPU 用量从应用行扣掉。
+        assert_eq!(table.rows[0].1[3], "10.0%");
+        assert!(options.expanded.is_empty());
+    }
+
+    #[test]
+    fn whitebox_device_export_uses_raw_minute_and_independent_series() {
+        let t = Instant::now();
+        let mut s = State { resources: ResourceSet::new(summary_instances()), ..Default::default() };
+        s.history_window = crate::history::Window::Hour1; // 界面看一小时，导出仍只取最后一分钟。
+        s.disks.push(tml_core::PhysicalDisk { number: 2, response_ms: Some(1.25), ..Default::default() });
+        s.networks.push(tml_core::NetworkAdapter {
+            id: "network:7".into(), recv: Some(0.0), send: Some(80.0), ..Default::default()
+        });
+        s.gpus.push(tml_core::Gpu {
+            id: "gpu:3".into(), dedicated: Some(4096.0), shared: None, ..Default::default()
+        });
+        s.resources.sync_devices(&s.disks, &s.networks);
+        s.resources.sync_gpus(&s.gpus);
+        let at = |ms| t + Duration::from_millis(ms);
+        s.resources.push("disk:2", t, Some(99.0)); // 导出时刚好过期 1 ms。
+        s.resources.push("disk:2", at(1), Some(42.0)); // 正好 60 秒，应保留。
+        s.resources.push_gap(at(1000));
+        s.resources.push_network(&s.networks[0], at(2001));
+        s.resources.push_gpu_memory(&s.gpus, at(2001), false);
+        let rows = performance_table(&s, at(60001), 133_000_000_000_000_000);
+        let values = |kind: &str, id: &str, metric: &str| {
+            rows.iter().filter(|r| r[0] == kind && r[2] == id && r[3] == metric)
+                .map(|r| (r[5].as_str(), r[6].as_str())).collect::<Vec<_>>()
+        };
+        assert_eq!(values("当前", "disk:2", "平均响应时间"), [("0", "1.25")]);
+        assert_eq!(values("曲线", "disk:2", "活动时间"), [("-60.0", "42")]);
+        assert_eq!(values("曲线", "network:7", "接收"), [("-58.0", "0")]);
+        assert_eq!(values("曲线", "network:7", "发送"), [("-58.0", "80")]);
+        assert_eq!(values("曲线", "gpu:3", "专用显存"), [("-58.0", "4096")]);
+        assert!(values("曲线", "gpu:3", "共享显存").is_empty());
     }
 
     #[test]

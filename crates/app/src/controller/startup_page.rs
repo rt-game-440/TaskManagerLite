@@ -64,6 +64,7 @@ impl Controller {
         if toggle && entry.is_none() {
             return;
         }
+        data.set_has_source(false);
         data.set_busy(true);
         let px = crate::icons::physical_size(ui.window().scale_factor());
         let work = std::thread::Builder::new()
@@ -90,6 +91,7 @@ impl Controller {
                             return;
                         };
                         let Some(ui) = c.ui.upgrade() else { return };
+                        ui.global::<StartupData>().set_has_source(errors.is_empty() && !entries.is_empty());
                         *c.startup_all.borrow_mut() = entries.into_iter().zip(icons).collect();
                         c.show_startup(Some(note));
                         ui.global::<StartupData>().set_busy(false);

@@ -1019,3 +1019,23 @@ msgstr "Highlight newly started and just-exited processes"
 #: ui/services-page.slint:202
 msgid "（无描述）"
 msgstr "(No description)"
+
+#: ui/connections-page.slint
+msgid "没有匹配的连接"
+msgstr "No matching connections"
+
+#: ui/services-page.slint
+msgid "没有匹配的服务"
+msgstr "No matching services"
+
+#: ui/startup-page.slint
+msgid "没有匹配的启动项"
+msgstr "No matching startup apps"
+
+#: ui/app.slint
+msgid "定位进程"
+msgstr "Show process"
+
+#: ui/app.slint
+msgid "搜索名称或发布者"
+msgstr "Search name or publisher"

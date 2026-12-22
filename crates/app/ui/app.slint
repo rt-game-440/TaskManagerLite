@@ -299,6 +299,10 @@ export component AppWindow inherits Window {
     // Fluent 输入框左右内边距各 12px，另留 4px 光标余量。
     private property <length> search-comfort: min(176px, search-measure.preferred-width + 28px);
     private property <length> search-floor: min(root.search-comfort, max(104px, search-short-measure.preferred-width + 28px));
+    // 英文启动项提示连同快捷键可能超过默认宽度，宽窗口允许搜索框按需长到工具栏的三分之一。
+    private property <length> search-width: root.page == 3
+        ? max(220px, min((root.width - root.sidebar-shown-width) / 3, search-measure.preferred-width + 32px))
+        : 220px;
     // 截图模式与单元测试据此断言工具栏没有被挤出窗口（最小宽度不超过侧边栏右侧的宽度即没有控件被裁剪）。
     out property <length> toolbar-min-width: toolbar.min-width;
 
@@ -312,9 +316,24 @@ export component AppWindow inherits Window {
         Palette.color-scheme = mode == 1 ? ColorScheme.light : mode == 2 ? ColorScheme.dark : ColorScheme.unknown;
     }
 
-    // 从其他页跳转到进程页后，把选中行滚动到可见处并让列表获得键盘焦点。
+    // 清空筛选时显示选中行，保留输入焦点。跨页跳转和显式定位另外聚焦列表。
+    public function reveal-selection() {
+        if root.selected >= 0 { process-page.reveal-row(root.selected); }
+    }
+
+    out property <bool> can-end-selection: root.selected >= 0 && root.selected < root.rows.length
+        && !root.rows[root.selected].header && root.rows[root.selected].change != 2;
+    out property <bool> locate-selection: root.can-end-selection && !process-page.selection-visible;
+    public function act-on-selection() {
+        if root.locate-selection {
+            root.show-selected();
+        } else if root.can-end-selection {
+            root.end-process();
+        }
+    }
+
     public function show-selected() {
-        process-page.ensure-visible(root.selected);
+        root.reveal-selection();
         keys.focus();
     }
 
@@ -512,8 +531,8 @@ export component AppWindow inherits Window {
             if root.page != 0 {
                 return reject;
             }
-            if event.text == Key.Delete {
-                root.end-process();
+            if event.text == Key.Delete && !search.has-focus {
+                if !event.repeat { root.act-on-selection(); }
                 return accept;
             }
             if event.text == Key.DownArrow {
@@ -579,6 +598,13 @@ export component AppWindow inherits Window {
                             text: root.search-hint;
                         }
 
+                        startup-measure := Text {
+                            x: 0px;
+                            y: 0px;
+                            visible: false;
+                            text: @tr("搜索名称或发布者");
+                        }
+
                         search-short-measure := Text {
                             x: 0px;
                             y: 0px;
@@ -613,11 +639,11 @@ export component AppWindow inherits Window {
                                 spacing: 8px;
                                 VerticalLayout {
                                     alignment: center;
-                                    // 三个搜索框叠在同一位置，按页面显示其一（元素 id 不能在 if 之外引用，所以用 visible 切换）。
+                                    // 四个搜索框叠在同一位置，按页面显示其一（元素 id 不能在 if 之外引用，所以用 visible 切换）。
                                     Rectangle {
                                         min-width: root.search-page ? root.search-floor : 0px;
-                                        preferred-width: root.search-page ? 220px : 0px;
-                                        max-width: root.search-page ? 220px : 0px;
+                                        preferred-width: root.search-page ? root.search-width : 0px;
+                                        max-width: root.search-page ? root.search-width : 0px;
                                         height: root.toolbar-control-height;
                                         search := LineEdit {
                                             x: 0px;
@@ -626,7 +652,7 @@ export component AppWindow inherits Window {
                                             height: parent.height;
                                             visible: root.page == 0;
                                             // 窄于舒适宽度时换成简短占位文字，避免文字被截断。
-                                            placeholder-text: self.width >= 219.5px ? root.search-hint : root.search-hint-short;
+                                            placeholder-text: self.width >= search-measure.preferred-width + 28px ? root.search-hint : root.search-hint-short;
                                             text <=> root.filter;
                                             edited(text) => {
                                                 root.filter-edited(text);
@@ -645,7 +671,8 @@ export component AppWindow inherits Window {
                                             width: parent.width;
                                             height: parent.height;
                                             visible: root.page == 3;
-                                            placeholder-text: self.width >= 219.5px ? root.search-hint : root.search-hint-short;
+                                            placeholder-text: self.width >= search-measure.preferred-width + 28px ? root.search-hint
+                                                : self.width >= startup-measure.preferred-width + 28px ? startup-measure.text : root.search-hint-short;
                                             text <=> StartupData.filter;
                                             edited(text) => {
                                                 StartupData.filter-edited();
@@ -664,7 +691,7 @@ export component AppWindow inherits Window {
                                             width: parent.width;
                                             height: parent.height;
                                             visible: root.page == 4;
-                                            placeholder-text: self.width >= 219.5px ? root.search-hint : root.search-hint-short;
+                                            placeholder-text: self.width >= search-measure.preferred-width + 28px ? root.search-hint : root.search-hint-short;
                                             text <=> ServiceData.filter;
                                             edited(text) => {
                                                 ServiceData.filter-edited();
@@ -683,7 +710,7 @@ export component AppWindow inherits Window {
                                             width: parent.width;
                                             height: parent.height;
                                             visible: root.page == 5;
-                                            placeholder-text: self.width >= 219.5px ? root.search-hint : root.search-hint-short;
+                                            placeholder-text: self.width >= search-measure.preferred-width + 28px ? root.search-hint : root.search-hint-short;
                                             text <=> ConnectionData.filter;
                                             edited(text) => {
                                                 ConnectionData.filter-edited();
@@ -714,11 +741,11 @@ export component AppWindow inherits Window {
                                 if root.page == 0: VerticalLayout {
                                     alignment: center;
                                     Button {
-                                        text: @tr("结束进程");
+                                        text: root.locate-selection ? @tr("定位进程") : @tr("结束进程");
                                         height: root.toolbar-control-height;
-                                        enabled: root.selected >= 0;
+                                        enabled: root.can-end-selection;
                                         clicked => {
-                                            root.end-process();
+                                            root.act-on-selection();
                                         }
                                     }
                                 }
@@ -901,7 +928,7 @@ export component AppWindow inherits Window {
                         text: @tr("已暂停刷新");
                         vertical-alignment: center;
                         font-size: 12px;
-                        color: Theme.network;
+                        color: Theme.paused-text;
                     }
 
                     Text {

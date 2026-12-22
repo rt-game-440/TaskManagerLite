@@ -521,6 +521,10 @@ impl Controller {
             if let Some(c) = c.upgrade() {
                 c.state.borrow_mut().opts.filter = text.to_string();
                 c.refresh_rows();
+                // Esc、清除按钮和删空文本共用此入口。普通采样和手动滚动不抢回视口。
+                if text.is_empty() && let Some(ui) = c.ui.upgrade() && ui.get_selected() >= 0 {
+                    ui.invoke_reveal_selection();
+                }
                 c.log.borrow_mut().line(format!(
                     "进程页 搜索={:?} 显示 {} 行",
                     text.as_str(),
@@ -939,8 +943,10 @@ impl Controller {
 
     pub fn on_sample(&self, sample: Sample) {
         let now = Instant::now();
-        // 只采系统指标的采样（窗口不可见）不带进程快照：保留上一份，界面也不刷新，回到前台时马上会补一次完整采样。
-        let fresh = sample.processes_fresh;
+        // 只采指标、枚举失败或切换分组前已发出的旧采样，都不能单独替换列表背后的快照。
+        // 行号和进程索引必须来自同一份数据，否则点击旧行会选中另一进程。
+        let fresh = sample.processes_fresh
+            && (sample.app_pids.is_some() || self.state.borrow().opts.mode != ViewMode::Group);
         if let Some(ui) = self.ui.upgrade() {
             let etw = sample.disk_source == tml_core::DiskSource::Etw;
             ui.global::<Columns>().set_disk_accurate(etw);
@@ -1358,6 +1364,21 @@ impl Controller {
         };
         let procs = &s.snapshot.processes;
         let marks = self.settings.borrow().row_marks;
+        // 仅在可见结果中区分同名实例。数字搜索还可能命中 PID 前缀。
+        let needle = s.opts.filter.trim();
+        let numeric = !needle.is_empty() && needle.bytes().all(|b| b.is_ascii_digit());
+        let mut hints = vec![numeric; s.view.len()];
+        if !numeric {
+            let mut first = HashMap::with_capacity(s.view.len());
+            for (i, row) in s.view.iter().enumerate() {
+                if let Some(pi) = row.process()
+                    && let Some(previous) = first.insert(procs[pi].name.to_lowercase(), i)
+                {
+                    hints[previous] = true;
+                    hints[i] = true;
+                }
+            }
+        }
         let mut selected_index = -1;
         let rows: Vec<ProcRow> = s
             .view
@@ -1383,6 +1404,7 @@ impl Controller {
                 ProcRow {
                     name: p.name.as_str().into(),
                     pid: p.key.pid as i32,
+                    hint_pid: hints[i],
                     cpu: cpu_text.into(),
                     memory: memory_text.into(),
                     disk: disk_text.into(),
@@ -1448,22 +1470,18 @@ impl Controller {
             let mut guard = self.state.borrow_mut();
             let s = &mut *guard;
             let procs = &s.snapshot.processes;
-            let Some(p) = procs.iter().find(|p| p.key.pid == pid) else {
+            let Some(index) = procs.iter().position(|p| !p.exited && p.key.pid == pid) else {
                 return false;
             };
-            // 沿父进程向上（父进程须早于子进程创建，见术语表“进程树”），展开途经的节点。
-            let mut node = p;
-            for _ in 0..64 {
-                let Some(parent) = procs.iter().find(|q| {
-                    q.key.pid == node.parent_pid
-                        && q.key != node.key
-                        && q.key.create_time <= node.key.create_time
-                }) else {
-                    break;
-                };
-                s.opts.collapsed.remove(&parent.key);
-                s.opts.expanded.insert(parent.key);
-                node = parent;
+            let p = &procs[index];
+            // 与树形视图共用严格按创建时间递减的父链，不会成环，也无需限制层数。
+            let parents = tml_core::parent_index(&s.snapshot);
+            let mut ancestor = parents[index];
+            while let Some(i) = ancestor {
+                let key = procs[i].key;
+                s.opts.collapsed.remove(&key);
+                s.opts.expanded.insert(key);
+                ancestor = parents[i];
             }
             s.selected = Some(p.key);
             p.key
@@ -1484,7 +1502,7 @@ impl Controller {
     fn selected_process(&self) -> Option<(ProcessKey, String, bool)> {
         let s = self.state.borrow();
         let key = s.selected?;
-        let p = s.snapshot.processes.iter().find(|p| p.key == key)?;
+        let p = s.snapshot.processes.iter().find(|p| !p.exited && p.key == key)?;
         Some((key, p.name.clone(), p.critical))
     }
 
@@ -1645,6 +1663,9 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    #[cfg(feature = "renderer-software")]
+    mod whitebox;
+
     fn p(pid: u32, parent: u32, name: &str) -> Process {
         Process {
             key: ProcessKey {
@@ -1658,6 +1679,7 @@ mod tests {
             disk_rate: 0.0,
             gpu_usage: None,
             net_rate: None,
+            exited: false,
             eco_mode: None,
             services: None,
             critical: false,

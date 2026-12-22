@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 const KEEP: usize = 20;
 
+#[cfg_attr(test, derive(Default))] // 离屏测试不创建文件，也不触发旧日志清理。
 pub struct Log {
     file: Option<File>,
 }

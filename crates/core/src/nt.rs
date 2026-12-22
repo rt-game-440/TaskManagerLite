@@ -234,8 +234,43 @@ pub struct RawThread {
     /// 用户态 + 内核态 CPU 时间，100ns 单位。
     pub cpu_time: u64,
     pub context_switches: u32,
-    /// Win32 起始地址（线程函数）；读不到时退回内核起始地址。
+    /// Win32 起始地址（线程函数），不可用时为 0。
     pub start_address: u64,
+}
+
+/// 部分系统在扩展快照里返回零地址。仅在线程详情页按需补查，
+/// 用同一个句柄核对所属进程和线程创建时间，避免 TID 复用时读到其他线程。
+fn thread_start(pid: u32, t: &SystemExtendedThreadInfo) -> Option<usize> {
+    use windows::Wdk::System::Threading::{NtQueryInformationThread, ThreadQuerySetWin32StartAddress};
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetProcessIdOfThread, GetThreadTimes, OpenThread, THREAD_QUERY_INFORMATION};
+
+    if t.win32_start_address != 0 {
+        return Some(t.win32_start_address);
+    }
+    let handle = unsafe { OpenThread(THREAD_QUERY_INFORMATION, false, t.base.unique_thread as u32) }.ok()?;
+    let thread = crate::control::OwnedHandle::from_raw(handle);
+    if unsafe { GetProcessIdOfThread(thread.raw()) } != pid {
+        return None;
+    }
+    let mut times = [FILETIME::default(); 4];
+    let [created, exit, kernel, user] = &mut times;
+    unsafe { GetThreadTimes(thread.raw(), created, exit, kernel, user) }.ok()?;
+    if crate::system::filetime(*created) != t.base.create_time as u64 {
+        return None;
+    }
+    let mut address = 0usize;
+    // SAFETY: 此信息类返回一个指针宽度的地址，缓冲区大小与之相符。
+    let status = unsafe {
+        NtQueryInformationThread(
+            thread.raw(),
+            ThreadQuerySetWin32StartAddress,
+            (&raw mut address).cast(),
+            size_of::<usize>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    status.is_ok().then_some(address)
 }
 
 /// 读取指定进程的线程数组；进程不存在或创建时间不符（PID 被复用）返回 `Ok(None)`。
@@ -284,7 +319,7 @@ pub(crate) fn threads_of(pid: u32, create_time: u64) -> windows::core::Result<Op
                         wait_reason: t.base.wait_reason,
                         cpu_time: (t.base.user_time + t.base.kernel_time).max(0) as u64,
                         context_switches: t.base.context_switches,
-                        start_address: if t.win32_start_address != 0 { t.win32_start_address } else { t.base.start_address } as u64,
+                        start_address: thread_start(pid, t).unwrap_or_default() as u64,
                     })
                     .collect(),
             ));

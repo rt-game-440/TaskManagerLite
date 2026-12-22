@@ -253,6 +253,7 @@ impl super::Controller {
                         cpu: crate::details::cpu_time(t.cpu_time).into(),
                         start: match threads::locate(t.start_address, &mods) {
                             Some((name, off)) => format!("{name}+0x{off:X}"),
+                            None if t.start_address == 0 => tr("地址不可用").into(),
                             None => format!("0x{:X}", t.start_address),
                         }
                         .into(),
@@ -403,6 +404,8 @@ impl super::Controller {
                 ModuleRow {
                     name: m.name.clone().into(),
                     path: m.path.display().to_string().into(),
+                    folder: m.path.parent().and_then(|p| p.file_name())
+                        .map(|dir| dir.to_string_lossy().as_ref().into()).unwrap_or_default(),
                     base: format!("0x{:X}", m.base).into(),
                     size: format_size(m.size).into(),
                     description: description.into(),
@@ -410,7 +413,10 @@ impl super::Controller {
                 }
             })
             .collect();
-        w.set_modules(ModelRc::new(VecModel::from(rows)));
+        // 没有变化时不重建列表，避免每秒刷新打断悬停。
+        if !w.get_modules().iter().eq(rows.iter().cloned()) {
+            w.set_modules(ModelRc::new(VecModel::from(rows)));
+        }
     }
 
     /// 取回后台线程读到的描述 / 公司。

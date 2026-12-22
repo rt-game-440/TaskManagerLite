@@ -113,11 +113,12 @@ impl ViewRow {
 /// 否则子进程是孤儿进程。
 pub fn parent_index(snapshot: &ProcessSnapshot) -> Vec<Option<usize>> {
     let by_pid: HashMap<u32, usize> =
-        snapshot.processes.iter().enumerate().map(|(i, p)| (p.key.pid, i)).collect();
+        snapshot.processes.iter().enumerate().filter(|(_, p)| !p.exited).map(|(i, p)| (p.key.pid, i)).collect();
     snapshot
         .processes
         .iter()
         .map(|p| {
+            if p.exited { return None; }
             let &pi = by_pid.get(&p.parent_pid)?;
             let parent = &snapshot.processes[pi];
             (parent.key.pid != p.key.pid && parent.key.create_time < p.key.create_time).then_some(pi)
@@ -227,10 +228,10 @@ fn group_of(procs: &[Process], parents: &[Option<usize>], apps: &HashSet<u32>) -
         let mut cur = Some(start);
         while let Some(c) = cur.filter(|&c| group[c].is_none()) {
             chain.push(c);
-            cur = if apps.contains(&procs[c].key.pid) { None } else { parents[c] };
+            cur = if !procs[c].exited && apps.contains(&procs[c].key.pid) { None } else { parents[c] };
         }
         while let Some(c) = chain.pop() {
-            group[c] = Some(if apps.contains(&procs[c].key.pid) {
+            group[c] = Some(if !procs[c].exited && apps.contains(&procs[c].key.pid) {
                 Group::Apps
             } else {
                 match parents[c] {
@@ -281,7 +282,7 @@ pub fn build_group_view(snapshot: &ProcessSnapshot, apps: &HashSet<u32>, opts: &
             while let Some(c) = cur.filter(|&c| in_group(c, Group::Apps) && !keep[c]) {
                 keep[c] = true;
                 // 应用进程是根，不再向上（它的父进程不属于应用树）。
-                cur = if apps.contains(&procs[c].key.pid) { None } else { parents[c] };
+                cur = if !procs[c].exited && apps.contains(&procs[c].key.pid) { None } else { parents[c] };
             }
         }
     }
@@ -374,7 +375,7 @@ pub fn build_group_view(snapshot: &ProcessSnapshot, apps: &HashSet<u32>, opts: &
 /// 某进程在进程树中的全部后代，后代在前、自身在最后，便于自底向上结束。
 pub fn tree_from(snapshot: &ProcessSnapshot, root: ProcessKey) -> Vec<ProcessKey> {
     let procs = &snapshot.processes;
-    let Some(root_i) = procs.iter().position(|p| p.key == root) else {
+    let Some(root_i) = procs.iter().position(|p| !p.exited && p.key == root) else {
         return Vec::new();
     };
     let children = children_of(&parent_index(snapshot));
@@ -406,6 +407,7 @@ mod tests {
             disk_rate: 0.0,
             gpu_usage: None,
             net_rate: None,
+            exited: false,
             eco_mode: None,
             services: None,
             critical: false,

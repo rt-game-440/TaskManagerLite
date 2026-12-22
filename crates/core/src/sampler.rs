@@ -42,7 +42,7 @@ pub struct Sample {
     pub readings: Vec<(String, Option<f64>)>,
     pub networks: Vec<crate::NetworkAdapter>,
     pub disks: Vec<crate::PhysicalDisk>,
-    /// `Scope::Metrics` 采样时为空，此时 [`Sample::processes_fresh`] 为假，调用方应保留上一份快照。
+    /// `Scope::Metrics` 采样或进程枚举失败时为空，此时 [`Sample::processes_fresh`] 为假，调用方应保留上一份快照。
     pub snapshot: ProcessSnapshot,
     /// 本次采样是否带有新的进程快照。
     pub processes_fresh: bool,
@@ -143,6 +143,14 @@ impl Sampler {
     }
 
     pub fn sample_scope(&mut self, scope: Scope) -> Sample {
+        self.sample_with(scope, ProcessQuery::query)
+    }
+
+    fn sample_with(
+        &mut self,
+        scope: Scope,
+        query: impl FnOnce(&mut ProcessQuery) -> windows::core::Result<Vec<crate::nt::RawProcess>>,
+    ) -> Sample {
         let now = Instant::now();
         let elapsed = self
             .last
@@ -164,8 +172,13 @@ impl Sampler {
             0.0
         };
 
-        let full = scope == Scope::Full;
-        let mut snapshot = if full {
+        // 枚举失败时沿用上一份列表和进程基线，不能把失败当成所有进程同时退出。
+        let raw = match scope {
+            Scope::Full => query(&mut self.query).ok(),
+            Scope::Metrics => None,
+        };
+        let full = raw.is_some();
+        let mut snapshot = if let Some(raw) = raw {
             // 进程基线与系统基线分开：上一次进程快照之后可能已有多次只采指标的采样。
             let proc_elapsed = self
                 .last_processes
@@ -177,7 +190,6 @@ impl Sampler {
             };
             self.last_processes = Some(now);
             self.processes_cpu_total = cpu.total;
-            let raw = self.query.query().unwrap_or_default();
             let mut seen = HashMap::with_capacity(raw.len());
             let cache = &mut self.critical;
             let snapshot = self
@@ -362,6 +374,20 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_query_preserves_process_baseline_but_empty_success_replaces_it() {
+        let mut s = Sampler::default();
+        let first = s.sample();
+        assert!(first.processes_fresh && !first.snapshot.processes.is_empty());
+        let baseline = (s.last_processes, s.processes_cpu_total, s.critical.len());
+        let failed = s.sample_with(Scope::Full, |_| Err(windows::Win32::Foundation::E_FAIL.into()));
+        assert!(!failed.processes_fresh);
+        assert_eq!((s.last_processes, s.processes_cpu_total, s.critical.len()), baseline);
+        let empty = s.sample_with(Scope::Full, |_| Ok(Vec::new()));
+        assert!(empty.processes_fresh && empty.snapshot.processes.is_empty());
+        assert!(s.critical.is_empty());
+    }
 
     /// 服务列（#85）：默认不枚举；开启后进程带上所承载的服务（RpcSs 的宿主进程必有），
     /// 缓存期内不重复枚举，关闭后清空缓存且进程不再带服务。

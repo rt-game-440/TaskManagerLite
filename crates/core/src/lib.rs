@@ -76,7 +76,7 @@ pub use winops::{
 };
 pub use view::{
     Group, GroupHeader, HEADER_INDEX, SortKey, Totals, ViewMode, ViewOptions, ViewRow,
-    adopts_descendants, build_group_view, build_view, tree_from,
+    adopts_descendants, build_group_view, build_view, parent_index, tree_from,
 };
 
 /// 本地时间，格式 `yyyy-MM-dd HH-mm-ss`，用作日志文件名。

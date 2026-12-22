@@ -36,6 +36,8 @@ pub struct Process {
     /// 该进程承载的服务名（#85，按名称排序）。`None`：未显示“服务”列（不查询）或不承载服务。
     /// 由采样器在 `Sampler::track_service_hosts` 开启时填入。
     pub services: Option<Arc<[String]>>,
+    /// 已退出、仅为列表短暂保留的记录，不参与父子关系和进程操作。
+    pub exited: bool,
     pub critical: bool,
     /// “详细信息”列的计数，随采样更新。
     pub counters: Counters,
@@ -131,6 +133,7 @@ impl Baseline {
                 disk_rate,
                 gpu_usage: None,
                 net_rate: None,
+                exited: false,
                 eco_mode: None,
                 services: None,
                 critical,
@@ -193,6 +196,22 @@ mod tests {
         // 同一 PID、不同创建时间：是新进程，不能和旧进程做差。
         let s = b.advance(vec![raw(10, 9, 1_000, 0)], 120_000_000, 1.0, &mut |_| false);
         assert_eq!(s.processes[0].cpu_usage, 0.0);
+    }
+
+    #[test]
+    fn whitebox_counter_reset_and_zero_interval_rebase_independently() {
+        let mut baseline = Baseline::default();
+        let mut sample = |cpu, io, total, secs| {
+            let s = baseline.advance(vec![raw(10, 5, cpu, io)], total, secs, &mut |_| false);
+            let p = &s.processes[0];
+            (p.cpu_usage, p.disk_rate)
+        };
+        assert_eq!(sample(100, 100, 0, 0.0), (0.0, 0.0));
+        assert_eq!(sample(50, 180, 100, 2.0), (0.0, 40.0)); // CPU 计数回退
+        assert_eq!(sample(75, 20, 100, 1.0), (25.0, 0.0)); // I/O 计数回退
+        assert_eq!(sample(90, 40, 0, 0.5), (0.0, 40.0));
+        assert_eq!(sample(240, 80, 100, 0.0), (100.0, 0.0)); // 超过整机，时间间隔为零
+        assert_eq!(sample(250, 90, 100, 0.5), (10.0, 20.0)); // 使用新基线
     }
 
     /// 悬停提示（#81）：单次扫描取 CPU、磁盘各自最高的进程；全为 0 时没有“最高进程”；并列取先出现的。
