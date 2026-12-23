@@ -230,8 +230,8 @@ impl Controller {
     fn open_releases(&self) {
         let page = self.update.page.borrow().clone().unwrap_or_else(|| tml_core::update::RELEASES_PAGE.to_string());
         let result = tml_core::open_url(&page);
-        self.log.borrow_mut().line(format!("打开发布页 结果={result:?}"));
         if let Err(e) = result {
+            self.log.borrow_mut().shell_error("打开发布页", &e);
             self.settings_data(|d| {
                 d.set_update_note(texts::shell_error(&e).into());
                 d.set_update_error(true);
@@ -340,7 +340,8 @@ impl Controller {
     }
 
     fn finish_replace_taskmgr(&self, on: bool, result: Result<(), IfeoError>) {
-        self.log.borrow_mut().line(format!("接管任务管理器 设为={on} 结果={result:?}"));
+        let code = result.as_ref().err().map_or(0, IfeoError::exit_code);
+        self.log.borrow_mut().line(format!("接管任务管理器 设为={on} 结果码={code}"));
         self.settings_data(|d| d.set_taskmgr_busy(false));
         // 成功时记下新的意愿；失败（含取消）时保持原意愿，界面开关回到注册表的实际状态。
         if result.is_ok() {
@@ -358,7 +359,7 @@ impl Controller {
         let result =
             tml_core::reveal_in_explorer(path).or_else(|_| path.parent().map_or(Ok(()), tml_core::reveal_in_explorer));
         if let Err(e) = result {
-            self.log.borrow_mut().line(format!("打开设置文件夹失败 {e:?}"));
+            self.log.borrow_mut().shell_error("打开设置文件夹", &e);
         }
     }
 }

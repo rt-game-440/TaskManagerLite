@@ -1,15 +1,16 @@
 //! 结束进程、关键进程判定与提权。
 
 use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBreakOnTermination};
-use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, FILETIME, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_TIMEOUT};
 use windows::Win32::System::Threading::{
-    GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_QUERY_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+    GetProcessTimes, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::error::SystemError;
 use crate::instance::WAIT_FOR_ARG;
 use crate::nt::RawProcess;
 use crate::snapshot::ProcessKey;
@@ -52,41 +53,51 @@ pub enum EndError {
     Gone,
     /// 权限不足，通常需要提权。
     AccessDenied,
-    Other(String),
+    Other(SystemError),
 }
 
-/// 句柄指向的是否就是 `key` 这个进程，且仍在运行。
-fn is_alive(h: &OwnedHandle, key: ProcessKey) -> bool {
-    const STILL_ACTIVE: u32 = 259;
-    let mut code = 0u32;
-    create_time(h) == Some(key.create_time)
-        && unsafe { GetExitCodeProcess(h.0, &mut code) }.is_ok()
-        && code == STILL_ACTIVE
+/// 用进程对象的信号状态判定存活，避免把退出码 259 误认为 STILL_ACTIVE。
+pub(crate) fn running(h: &OwnedHandle) -> bool {
+    unsafe { WaitForSingleObject(h.raw(), 0) == WAIT_TIMEOUT }
 }
 
-/// 拒绝访问时区分“确实没权限”和“进程其实已经退出”：
-/// 已退出但仍被引用的进程对象同样会报拒绝访问。
-fn denied_or_gone(key: ProcessKey) -> EndError {
-    match open(key.pid, PROCESS_QUERY_LIMITED_INFORMATION) {
-        Ok(h) if !is_alive(&h, key) => EndError::Gone,
-        Err(e) if e.code() != ERROR_ACCESS_DENIED.to_hresult() => EndError::Gone,
-        _ => EndError::AccessDenied,
+pub(crate) fn live_handle(key: ProcessKey, access: PROCESS_ACCESS_RIGHTS) -> Result<OwnedHandle, EndError> {
+    let h = match open(key.pid, access | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE) {
+        Ok(h) => h,
+        Err(e) if e.code() == ERROR_INVALID_PARAMETER.to_hresult() => return Err(EndError::Gone),
+        Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => return Err(EndError::AccessDenied),
+        Err(e) => return Err(EndError::Other(SystemError::from_windows(&e))),
+    };
+    if create_time(&h) != Some(key.create_time) || !running(&h) {
+        return Err(EndError::Gone);
     }
+    Ok(h)
 }
 
 /// 结束进程。先核对创建时间，防止误杀复用了同一 PID 的新进程。
 pub fn end_process(key: ProcessKey) -> Result<(), EndError> {
-    let h = match open(key.pid, PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION) {
-        Ok(h) => h,
-        Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => return Err(denied_or_gone(key)),
-        Err(_) => return Err(EndError::Gone),
-    };
-    if !is_alive(&h, key) {
-        return Err(EndError::Gone);
+    end_process_if(key, || true).map(|_| ())
+}
+
+/// 在已锁定目标身份、即将执行时做最后一次父链检查。返回 false 表示没有执行。
+pub(crate) fn end_process_if(key: ProcessKey, attached: impl FnOnce() -> bool) -> Result<bool, EndError> {
+    let h = live_handle(key, PROCESS_TERMINATE).map_err(|e| {
+        // 仍被引用的已退出对象也可能拒绝打开终止句柄，用只读句柄区分。
+        if e == EndError::AccessDenied && matches!(live_handle(key, PROCESS_ACCESS_RIGHTS(0)), Err(EndError::Gone)) {
+            EndError::Gone
+        } else {
+            e
+        }
+    })?;
+    if !attached() {
+        return Ok(false);
     }
-    unsafe { TerminateProcess(h.0, 1) }.map_err(|e| {
-        if e.code() == ERROR_ACCESS_DENIED.to_hresult() { denied_or_gone(key) } else { EndError::Other(e.message()) }
-    })
+    match unsafe { TerminateProcess(h.0, 1) } {
+        Ok(()) => Ok(true),
+        Err(_) if !running(&h) => Err(EndError::Gone),
+        Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => Err(EndError::AccessDenied),
+        Err(e) => Err(EndError::Other(SystemError::from_windows(&e))),
+    }
 }
 
 /// 读不到系统标记时（普通权限下打不开受保护进程）兜底使用的名单，只在会话 0 生效。

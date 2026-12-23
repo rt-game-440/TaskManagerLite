@@ -103,7 +103,7 @@ impl Controller {
     pub(super) fn confirm_dump_done(&self) {
         let Some(path) = self.dump.last.borrow().clone() else { return };
         if let Err(e) = tml_core::reveal_in_explorer(&path) {
-            self.log.borrow_mut().line(format!("转储 打开所在文件夹失败 {e:?}"));
+            self.log.borrow_mut().shell_error("转储 打开所在文件夹", &e);
             self.report(STATUS_ERROR, failure(tr("打开所在文件夹"), &texts::shell_error(&e)));
         }
     }

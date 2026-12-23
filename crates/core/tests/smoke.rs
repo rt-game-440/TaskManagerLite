@@ -48,11 +48,12 @@ fn metrics_scope_skips_processes_but_keeps_baseline() {
 #[test]
 fn ends_a_real_process_tree() {
     use std::os::windows::process::CommandExt;
-    use tml_core::{end_process, tree_from, EndError};
+    use tml_core::{EndError, EndTreeOutcome, EndTreePlan, EndTreeReport, end_process, tree_from};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let mut child = std::process::Command::new("cmd")
-        .args(["/c", "ping -t 127.0.0.1 >nul"])
+        // 即使断言失败，测试进程也会自行退出。
+        .args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .unwrap();
@@ -69,9 +70,14 @@ fn ends_a_real_process_tree() {
     assert!(names.iter().any(|n| n.eq_ignore_ascii_case("PING.EXE")), "进程树应包含 ping：{names:?}");
     assert_eq!(*tree.last().unwrap(), root, "根进程最后结束");
 
-    for k in &tree {
-        assert_eq!(end_process(*k), Ok(()));
-    }
+    let EndTreeOutcome::Confirm(plan, None) = EndTreePlan::prepare(root).unwrap() else {
+        panic!("无法取得测试树的确认范围");
+    };
+    assert_eq!(plan.descendants() + 1, tree.len());
+    let EndTreeOutcome::Finished(report) = plan.confirm().unwrap() else {
+        panic!("未变化的测试树不应要求再次确认");
+    };
+    assert_eq!(report, EndTreeReport { ended: tree.len(), ..Default::default() });
     child.wait().unwrap();
     std::thread::sleep(Duration::from_millis(200));
     let after = s.sample().snapshot;

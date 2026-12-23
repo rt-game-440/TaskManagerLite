@@ -164,26 +164,39 @@ fn reused_pid_keeps_live_children_on_the_new_parent() {
     let child = p(30, 10, "child");
     c.on_sample(sample(0.0, Some(vec![old])));
     c.on_sample(sample(0.0, Some(vec![current.clone(), child.clone()])));
-    // 只读确认框的待处理名单，绝不触发确认；允许将来直接隐藏或禁用旧行。
-    let pending = |name: &str| {
+    // 合成的 PID 只用于验证列表父链和选择。实际结束操作会另行查询系统进程。
+    let row_tree = |name: &str| {
         let Some(row) = c.rows.iter().position(|r| r.name.as_str() == name) else { return Vec::new() };
         ui.invoke_select(row as i32);
-        ui.invoke_end_tree();
-        let keys = std::mem::take(&mut c.state.borrow_mut().pending);
-        ui.set_confirm_kind(0);
-        keys
+        c.selected_process().map_or_else(Vec::new, |(key, ..)| tml_core::tree_from(&c.state.borrow().snapshot, key))
     };
-    let live = pending("new");
-    let stale = pending("old");
+    let live = row_tree("new");
+    let stale = row_tree("old");
     assert_eq!(live, vec![child.key, current.key]);
     assert!(stale.is_empty(), "旧行名单：{stale:?}");
     let s = c.state.borrow();
     let old = s.snapshot.processes.iter().find(|p| p.exited).unwrap();
-    assert!(tree_from(&s.snapshot, old.key).is_empty());
+    assert!(tml_core::tree_from(&s.snapshot, old.key).is_empty());
     assert!(process_control::app_row_keys(&s.snapshot, old.key, true).is_empty());
     assert_eq!(process_control::app_row_keys(&s.snapshot, current.key, true), live);
     let view = build_group_view(&s.snapshot, &HashSet::from([10]), &s.opts);
     assert!(view.iter().find(|r| r.process() == Some(2)).unwrap().totals.is_none());
+}
+
+#[test]
+fn paused_tree_cannot_target_a_reused_pid() {
+    let (ui, c, _) = fixture();
+    // 只读探测本测试进程的 PID，故意给它不可能匹配的旧创建时间。
+    let mut stale = p(std::process::id(), 0, "old");
+    stale.key.create_time = 1;
+    c.on_sample(sample(0.0, Some(vec![stale])));
+    ui.invoke_select(0);
+    ui.invoke_interval_changed(3);
+    c.update_control_menu(&ui);
+    assert!(!ui.global::<crate::ProcessMenu>().get_can_end_tree());
+    ui.invoke_end_tree();
+    assert_eq!(ui.get_confirm_kind(), 0, "暂停后不能沿用旧行发起确认");
+    assert!(!c.end_tree.busy.get());
 }
 
 #[test]

@@ -59,12 +59,12 @@ impl Controller {
                 c.services.goto_pid.set(0);
                 c.show_services();
                 if let Some(ui) = c.ui.upgrade() {
-                    c.log.borrow_mut().line(format!(
-                        "服务页 搜索={:?} 显示 {}/{}",
-                        ui.global::<ServiceData>().get_filter().as_str(),
+                    c.log.borrow_mut().search(
+                        "服务页",
+                        ui.global::<ServiceData>().get_filter().is_empty(),
                         c.services.entries.borrow().len(),
-                        c.services.all.borrow().len()
-                    ));
+                        Some(c.services.all.borrow().len()),
+                    );
                 }
             }
         });

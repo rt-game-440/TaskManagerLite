@@ -88,6 +88,7 @@ export global Columns {
 
 // 右键菜单的状态与动作：菜单弹出前由 Rust 读取所选进程的路径与命令行，决定各项是否可用。
 export global ProcessMenu {
+    in-out property <bool> can-end-tree;
     in-out property <bool> can-open-location;
     in-out property <bool> can-copy-path;
     in-out property <bool> can-copy-command-line;
@@ -375,7 +376,7 @@ component ProcRowView inherits Rectangle {
 
             MenuItem {
                 title: @tr("结束进程树");
-                enabled: !root.exited;
+                enabled: !root.exited && ProcessMenu.can-end-tree;
                 activated => {
                     root.end-tree();
                 }

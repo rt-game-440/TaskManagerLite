@@ -113,6 +113,7 @@ function Run-Export($e, $spec) {
     $p = Start-Process -FilePath $exePath -ArgumentList '--export-csv', "`"$spec`"" -PassThru
     try {
         if (-not $p.WaitForExit(60000)) { $p.Kill(); [void]$p.WaitForExit(3000); Write-Host '  应用 60 秒内没有退出'; $script:failures.Add('导出钩子应在 60 秒内退出') }
+        $e.ExitCode = $p.ExitCode
     } finally { if (-not $p.HasExited) { $p.Kill() } }
     Log-Text $e
 }
@@ -172,6 +173,7 @@ try {
     $e = New-Env 'flat' ('{"view":"flat","sort":{"key":"name","descending":false},"interval_index":0,' + $details + '}')
     $f = Join-Path $e.Dir '平铺 视图,含逗号.csv'
     $log = Run-Export $e "process=$f"
+    Check ($e.ExitCode -eq 0) '成功导出返回零退出码'
     Check (Test-Path $f) '生成了文件（文件名含中文、空格、逗号）'
     if (Test-Path $f) {
         Check (Has-Bom $f) '文件以 UTF-8 BOM 开头'
@@ -289,6 +291,7 @@ try {
     $e = New-Env 'fail' ''
     $f = Join-Path $e.Dir '不存在的目录\a.csv'
     $log = Run-Export $e "process=$f"
+    Check ($e.ExitCode -ne 0) '导出失败返回非零退出码'
     Check (-not (Test-Path $f)) '没有写出文件'
     Check ($log -match '导出 进程列表 失败 错误码=3') '日志记录失败与错误码 3（找不到路径），应用没有崩溃'
 
@@ -310,10 +313,12 @@ try {
     $got = Copy-Row ''
     if (-not $got) { '  （剪贴板没有拿到内容，重试一次）'; $got = Copy-Row '' }
     $cells = if ($got) { $got.TrimEnd("`r", "`n") -split "`t" } else { @() }
-    Check ($cells.Count -eq 5) "平铺视图：制表符分隔的 5 列（名称、PID、CPU、内存、磁盘）：$got"
+    # --menu-action 走开发模式，不读取设置，默认隐藏 PID、显示 GPU。
+    Check ($cells.Count -eq 5) "平铺视图：制表符分隔的 5 列（名称、CPU、内存、磁盘、GPU）：$got"
     if ($cells.Count -eq 5) {
-        Check ($cells[0] -eq 'powershell.exe' -and $cells[1] -eq "$myPid") '名称与 PID 对应所选进程'
-        Check ($cells[2] -match '%$' -and $cells[3] -match ' MB$' -and $cells[4] -match ' MB/s$') 'CPU、内存、磁盘使用界面格式'
+        Check ($cells[0] -eq 'powershell.exe') '名称对应所选进程'
+        Check ($cells[1] -match '%$' -and $cells[2] -match ' MB$' -and $cells[3] -match ' MB/s$' -and
+            $cells[4] -match '^(—|[0-9.]+%)$') 'CPU、内存、磁盘、GPU 使用界面格式'
     }
     Check ($got -and $got.TrimEnd("`r", "`n") -notmatch "`n") '只有一行，没有表头'
     $got = Copy-Row ':group'
@@ -322,12 +327,12 @@ try {
     Check ($cells.Count -eq 7) "分组视图：7 列（分组、层级 + 基本五列）：$got"
     if ($cells.Count -eq 7) {
         Check (@('应用', '后台进程') -contains $cells[0] -and $cells[1] -match '^\d+$') "分组与层级列（$($cells[0]) / $($cells[1])）"
-        Check ($cells[2] -eq 'powershell.exe' -and $cells[3] -eq "$myPid") '分组视图里复制的仍是所选进程'
+        Check ($cells[2] -eq 'powershell.exe' -and $cells[3] -match '%$') '分组视图里复制的仍是所选进程及其 CPU 占用'
     }
 
     if (-not $SkipKeyboard) {
         '=== 7. 键盘 Ctrl+C（真实按键） ==='
-        $kEnv = New-Env 'keys' '{"view":"flat","sort":{"key":"pid","descending":false},"interval_index":1}'
+        $kEnv = New-Env 'keys' '{"view":"flat","sort":{"key":"pid","descending":false},"interval_index":1,"detail_columns":[]}'
         $env:TML_SETTINGS_DIR = $kEnv.Settings; $env:TML_LOG_DIR = $kEnv.Logs
         $env:TML_INSTANCE_ID = "exportcsv$(Get-Random)"
         Start-UiApp
@@ -341,7 +346,7 @@ try {
         function Key([uint16[]]$vks) { Focus-App; [Win]::Chord($vks) }
         $kLog = { $f = Get-ChildItem $kEnv.Logs -Filter *.log | Select-Object -First 1; Get-Content $f.FullName -Raw -Encoding utf8 }
         Check (WaitUntil { (& $kLog) -match '首个快照帧' } 10) '应用已出首个快照'
-        # 平铺按 PID 升序，向下一格选中第一行（System Idle Process，PID 0）。
+        # 平铺按 PID 升序，空闲进程不在列表中，向下一格选中第一行（System，PID 4）。
         Key @([uint16]0x28)
         Start-Sleep -Milliseconds 300
         Set-Clipboard -Value 'TML-SENTINEL'
@@ -349,7 +354,7 @@ try {
         $ok = WaitUntil { (Get-Clipboard -Raw) -ne 'TML-SENTINEL' } 5
         $clip = Get-Clipboard -Raw
         $cells = if ($clip) { $clip.TrimEnd("`r", "`n") -split "`t" } else { @() }
-        Check ($ok -and $cells.Count -eq 5 -and $cells[1] -match '^\d+$') "进程页 Ctrl+C 复制了所选行（5 列）：$clip"
+        Check ($ok -and $cells.Count -eq 5 -and $cells[0] -eq 'System' -and $cells[1] -eq '4') "进程页 Ctrl+C 复制了所选行（5 列）：$clip"
         Check ((& $kLog) -match '复制所选行 成功 列=5') '日志记录复制成功'
         # 搜索框有焦点时 Ctrl+C 不触发“复制所选行”。
         $before = ([regex]::Matches((& $kLog), '复制所选行 成功')).Count
@@ -425,9 +430,14 @@ try {
         }
 
         # 性能页：Ctrl+2，顶栏的“导出当前快照…”图标按钮（顶栏高 56，右内边距 12，迷你模式按钮 32 在最右，左侧间距 8，再左 32 即导出）。
-        Key @([uint16]0x11, [uint16]0x32); Start-Sleep -Milliseconds 800
+        Key @([uint16]0x11, [uint16]0x32)
+        if (-not (WaitUntil { (& $uLog) -match '界面事件 page=1\b' } 5)) { throw '保存后未切换到性能页' }
+        $o = New-Object Win+POINT
+        [void][Win]::ClientToScreen($main, [ref]$o)
         Click-At ($lw - 12 - 32 - 8 - 16) 28 $false
-        Check (Wait-SaveDialog) '性能页“导出当前快照…”弹出保存对话框（没有敏感列提示）'
+        $opened = Wait-SaveDialog
+        Check $opened '性能页“导出当前快照…”弹出保存对话框（没有敏感列提示）'
+        if (-not $opened) { throw "未收到性能快照保存对话框，打开请求次数 $(& $count '导出 性能快照 打开保存对话框')" }
         $savedPerf = Join-Path $uEnv.Dir 'ui 性能快照.csv'
         Set-Clipboard -Value $savedPerf
         [Win]::Chord([uint16]0x11, [uint16]0x56); Start-Sleep -Milliseconds 400

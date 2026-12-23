@@ -13,12 +13,13 @@ use slint::{
 use tml_core::{
     EndError, GroupHeader, MemoryHardware, MemoryStatus, Process, ProcessKey,
     ProcessSnapshot, Sample, SortKey, SystemMetrics, ViewMode, ViewOptions, ViewRow,
-    build_group_view, build_view, end_process, tree_from,
+    build_group_view, build_view, end_process,
 };
 
 mod columns;
 mod connections_page;
 mod cpu;
+mod end_tree;
 mod export;
 mod graph_hover;
 mod memory;
@@ -88,6 +89,7 @@ pub struct Controller {
     /// 连接页（#77）。
     connections: connections_page::ConnectionsState,
     export: export::ExportState,
+    end_tree: end_tree::TreeState,
     /// 性能曲线悬停提示的鼠标位置与显示状态（#81）。
     hover: graph_hover::HoverState,
     /// “设置亲和性”对话框当前针对的进程。
@@ -174,7 +176,7 @@ struct State {
     peak_names: crate::peak::ProcNames,
     /// 最近一次画详情大图时的时间基准、量程与区域尺寸，悬停提示据此定位（#81）。
     drawn: Cell<Option<graph_hover::Drawn>>,
-    /// 等待用户确认要结束的进程，按结束顺序排列。
+    /// 单个进程或批量设置操作的待确认目标。结束进程树单独保存经过核对的范围。
     pending: Vec<ProcessKey>,
     first_data: bool,
     /// 变化高亮（#79）：新进程与刚退出进程的保留状态。
@@ -334,6 +336,7 @@ impl Controller {
             services: Default::default(),
             connections: Default::default(),
             export: Default::default(),
+            end_tree: Default::default(),
             hover: Default::default(),
             affinity_target: RefCell::new(None),
             eco: Default::default(),
@@ -377,10 +380,7 @@ impl Controller {
         c.sync_selection(&c.state.borrow());
         c.state.borrow().cpu.attach(ui);
         if !restored {
-            c.log.borrow_mut().line(format!(
-                "设置中的资源 {} 暂不存在，待其出现后恢复",
-                settings.resource
-            ));
+            c.log.borrow_mut().line("设置中的资源暂不存在，待其出现后恢复");
         }
         c.log.borrow_mut().line(format!("曲线窗口 {}", settings.history_window.key()));
         c.bind(ui);
@@ -525,11 +525,7 @@ impl Controller {
                 if text.is_empty() && let Some(ui) = c.ui.upgrade() && ui.get_selected() >= 0 {
                     ui.invoke_reveal_selection();
                 }
-                c.log.borrow_mut().line(format!(
-                    "进程页 搜索={:?} 显示 {} 行",
-                    text.as_str(),
-                    c.rows.row_count()
-                ));
+                c.log.borrow_mut().search("进程页", text.is_empty(), c.rows.row_count(), None);
             }
         });
         // F5：进程页与性能页立即补采一次（暂停时也补采）；其余页面由界面直接调用各页面进入时的刷新入口。
@@ -690,8 +686,8 @@ impl Controller {
         drop(settings);
         let mut log = self.log.borrow_mut();
         match result {
-            Ok(()) => log.line(format!("设置已保存 {}", store.path().display())),
-            Err(e) => log.line(format!("设置保存失败 {e}")),
+            Ok(()) => log.line("设置已保存"),
+            Err(e) => log.line(format!("设置保存失败 类别={:?} 错误码={:?}", e.kind(), e.raw_os_error())),
         }
         drop(log);
         if self.state.borrow().first_data {
@@ -1508,26 +1504,8 @@ impl Controller {
         if critical {
             self.ask(CONFIRM_CRITICAL, vec![key], name, 0, true);
         } else {
-            self.end(vec![key], &name);
+            self.end(key, name);
         }
-    }
-
-    fn request_end_tree(&self) {
-        let Some((key, name, _)) = self.selected_process() else {
-            return;
-        };
-        let (keys, critical) = {
-            let s = self.state.borrow();
-            let keys = tree_from(&s.snapshot, key);
-            let critical = s
-                .snapshot
-                .processes
-                .iter()
-                .any(|p| p.critical && keys.contains(&p.key));
-            (keys, critical)
-        };
-        let descendants = keys.len().saturating_sub(1) as i32;
-        self.ask(CONFIRM_TREE, keys, name, descendants, critical);
     }
 
     fn ask(
@@ -1578,38 +1556,27 @@ impl Controller {
             self.confirm_dump_done();
             return;
         }
-        let keys = std::mem::take(&mut self.state.borrow_mut().pending);
-        let name = ui.get_confirm_name().to_string();
-        self.end(keys, &name);
-    }
-
-    /// 依次结束进程（后代在前）。报告最严重的一个失败。
-    fn end(&self, keys: Vec<ProcessKey>, name: &str) {
-        let Some(ui) = self.ui.upgrade() else { return };
-        let mut worst: Option<EndError> = None;
-        for key in keys {
-            if let Err(e) = end_process(key) {
-                self.log
-                    .borrow_mut()
-                    .line(format!("结束进程失败 pid={} {e:?}", key.pid));
-                let rank = |e: &EndError| match e {
-                    EndError::Gone => 0,
-                    EndError::AccessDenied => 1,
-                    EndError::Other(_) => 2,
-                };
-                if worst.as_ref().is_none_or(|w| rank(&e) > rank(w)) {
-                    worst = Some(e);
-                }
+        if kind == CONFIRM_TREE {
+            self.confirm_tree(ui.get_confirm_name().to_string());
+        } else if kind == CONFIRM_CRITICAL {
+            let key = self.state.borrow_mut().pending.pop();
+            if let Some(key) = key {
+                self.end(key, ui.get_confirm_name().to_string());
             }
         }
-        let (kind, arg) = match worst {
-            None => (STATUS_ENDED, name.to_string()),
-            Some(EndError::Gone) => (STATUS_GONE, name.to_string()),
-            Some(EndError::AccessDenied) => (STATUS_DENIED, name.to_string()),
-            Some(EndError::Other(msg)) => (STATUS_ERROR, msg),
-        };
-        ui.set_status_arg(arg.into());
-        ui.set_status_kind(kind);
+    }
+
+    fn end(&self, key: ProcessKey, name: String) {
+        let result = end_process(key);
+        if let Err(error) = &result {
+            self.log.borrow_mut().end_error(key.pid, error);
+        }
+        match result {
+            Ok(()) => self.report(STATUS_ENDED, name),
+            Err(EndError::Gone) => self.report(STATUS_GONE, name),
+            Err(EndError::AccessDenied) => self.report(STATUS_DENIED, name),
+            Err(EndError::Other(error)) => self.report(STATUS_ERROR, error.to_string()),
+        }
         self.sampler.send(Command::Wake);
     }
 
