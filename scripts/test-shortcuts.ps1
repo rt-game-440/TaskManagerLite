@@ -4,7 +4,7 @@
 #   2. Ctrl+F 在进程页、启动项页、服务页聚焦各自的搜索框；在性能页按则跳到进程页的搜索框。
 #   3. 搜索框里输入的纯数字不会切页；搜索框有焦点时按 Ctrl+数字仍可切页，且数字不会写进搜索框。
 #   4. 搜索框里输入后列表被过滤；Esc 清空搜索、恢复全部行并把焦点还给列表（三个页面各验一次）。
-#      粘贴合成的程序名、地址和长文本，验证日志脱敏（#104）。结束时还原剪贴板文本。
+#      粘贴合成的程序名、地址和长文本，验证日志脱敏（#104）。结束时还原剪贴板。
 #   5. F5 在进程页补采一次，在启动项、服务、设置页重新走进入页面时的刷新入口。
 #   6. 迷你窗口里 Ctrl+数字、Ctrl+F、F5 不生效，Esc 仍能回到完整模式。
 #   7. 在 -Out 目录保存各页面截图，供目视检查。
@@ -16,6 +16,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/clipboard.ps1"
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System;
@@ -70,6 +71,7 @@ public static class Win {
 [void][Win]::SetProcessDPIAware()
 
 $exePath = (Resolve-Path $Exe).Path
+$clipboard = Save-TestClipboard
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-shortcuts-test-$(Get-Random)"
@@ -152,9 +154,9 @@ function Shot($name) {
 $env:TML_INSTANCE_ID = "shortcuts$(Get-Random)"
 $env:TML_SETTINGS_DIR = $settingsDir
 $env:TML_LOG_DIR = $logDir
-$clipboard = Get-Clipboard -Raw -ErrorAction SilentlyContinue
-$app = Start-Process -FilePath $exePath -ArgumentList '--allow-multiple' -PassThru
+$app = $null
 try {
+    $app = Start-Process -FilePath $exePath -ArgumentList '--allow-multiple' -PassThru
     $main = [IntPtr]::Zero
     for ($i = 0; $i -lt 100 -and $main -eq [IntPtr]::Zero; $i++) {
         Start-Sleep -Milliseconds 100
@@ -289,13 +291,16 @@ try {
     Check ($app.HasExited -eq $false) '整个过程应用没有崩溃'
 }
 finally {
-    Set-Clipboard -Value ([string]$clipboard)
-    if ($failures.Count -gt 0) {
-        '--- 失败时的相关日志 ---'
-        (Log-Text) -split "`r?`n" | Where-Object { $_ -match '界面事件|重新枚举|F5|迷你|回到完整' } | Select-Object -Last 80
+    try {
+        if ($app -and -not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(3000) }
+        if ($failures.Count -gt 0) {
+            '--- 失败时的相关日志 ---'
+            (Log-Text) -split "`r?`n" | Where-Object { $_ -match '界面事件|重新枚举|F5|迷你|回到完整' } | Select-Object -Last 80
+        }
+    } finally {
+        Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        Restore-TestClipboard $clipboard
     }
-    if (-not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(3000) }
-    Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 }
 
 if ($failures.Count -gt 0) { "失败 $($failures.Count) 项："; $failures | ForEach-Object { "  - $_" }; exit 1 }

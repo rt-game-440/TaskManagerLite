@@ -200,13 +200,7 @@ impl Controller {
     ) {
         use tml_core::update::{RELEASES_PAGE, UpdateStatus, notes_summary};
         self.update.busy.set(false);
-        // 日志只记结果、版本号与错误码，不记发布说明正文。
-        let line = match &result {
-            Ok(UpdateStatus::UpToDate { latest }) => format!("检查更新 结果=最新 最新版={latest}"),
-            Ok(UpdateStatus::Available(r)) => format!("检查更新 结果=有新版本 最新版={} 发布页={}", r.version, r.url),
-            Err(e) => format!("检查更新 结果=失败 原因={e:?} 错误码={:?}", e.code()),
-        };
-        self.log.borrow_mut().line(format!("{line} 耗时={} ms", elapsed.as_millis()));
+        self.log.borrow_mut().update(&result, elapsed);
         let (note, error, page) = match &result {
             Ok(status @ UpdateStatus::Available(r)) => {
                 let summary = notes_summary(&r.notes, 4, 240);

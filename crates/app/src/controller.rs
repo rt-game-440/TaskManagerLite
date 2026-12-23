@@ -1569,7 +1569,7 @@ impl Controller {
     fn end(&self, key: ProcessKey, name: String) {
         let result = end_process(key);
         if let Err(error) = &result {
-            self.log.borrow_mut().end_error(key.pid, error);
+            self.log.borrow_mut().end_error("结束进程", key.pid, error);
         }
         match result {
             Ok(()) => self.report(STATUS_ENDED, name),

@@ -30,6 +30,8 @@ pub struct EndTreeReport {
     pub gone: usize,
     /// 无法验证完整父链，或根进程退出，因此没有尝试结束的进程。
     pub skipped: usize,
+    /// 导致跳过的父链查询错误。多个后代可能受同一个祖先影响，不重复计为结束失败。
+    pub unverified: HashMap<ProcessKey, EndError>,
     pub failed: Vec<(ProcessKey, EndError)>,
     pub root_gone: bool,
 }
@@ -110,21 +112,35 @@ impl EndTreePlan {
         EndTreeOutcome::Confirm(plan, Some(TreeChange { added, gone, detached }))
     }
 
+    fn attached(
+        &self,
+        mut child: ProcessKey,
+        report: &mut EndTreeReport,
+        mut alive: impl FnMut(ProcessKey) -> Result<bool, EndError>,
+    ) -> bool {
+        while let Some(parent) = self.parents[&child] {
+            match alive(parent) {
+                Ok(true) => child = parent,
+                Ok(false) | Err(EndError::Gone) => return false,
+                Err(e) => {
+                    report.unverified.insert(parent, e);
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     fn execute(&self) -> EndTreeReport {
         // 父 PID 是创建时的记录。固定每个祖先的原实例，逐个结束前再检查整条父链是否仍存活。
         let mut handles = HashMap::new();
         let mut report = EndTreeReport::default();
         for &target in &self.order {
             let result = end_process_if(target, || {
-                let mut child = target;
-                while let Some(parent) = self.parents[&child] {
+                self.attached(target, &mut report, |parent| {
                     let handle = handles.entry(parent).or_insert_with(|| live_handle(parent, PROCESS_ACCESS_RIGHTS(0)));
-                    if !handle.as_ref().is_ok_and(running) {
-                        return false;
-                    }
-                    child = parent;
-                }
-                true
+                    handle.as_ref().map_err(Clone::clone).and_then(running)
+                })
             });
             match result {
                 Ok(true) => report.ended += 1,
@@ -163,6 +179,20 @@ mod tests {
 
     fn never_execute(_: &EndTreePlan) -> EndTreeReport {
         panic!("范围已变化，不能执行")
+    }
+
+    #[test]
+    fn failed_ancestor_check_skips_descendants_and_preserves_the_cause() {
+        let plan = plan();
+        let mut report = EndTreeReport::default();
+        let cause = EndError::Other(SystemError::Win32(6));
+        for &child in &plan.order[..2] {
+            assert!(!plan.attached(child, &mut report, |p| {
+                if p == plan.root { Err(cause.clone()) } else { Ok(true) }
+            }));
+        }
+        assert_eq!(report.unverified, HashMap::from([(plan.root, cause)]));
+        assert!(report.failed.is_empty());
     }
 
     #[test]

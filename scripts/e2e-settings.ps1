@@ -91,6 +91,18 @@ function Near-Size($app, $w, $logicalW, $logicalH) {
     [math]::Abs($w.W - $logicalW * $s) -le 2 -and [math]::Abs($w.H - $logicalH * $s) -le 2
 }
 
+function Wait-SettingsWindow($app, [scriptblock]$ready) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    do {
+        Start-Sleep -Milliseconds 100
+        $app.Process.Refresh()
+        if ($app.Process.HasExited) { return $false }
+        $app.Handle = $app.Process.MainWindowHandle
+        if ($app.Handle -ne [IntPtr]::Zero -and (& $ready)) { return $true }
+    } while ([DateTime]::UtcNow -lt $deadline)
+    return $false
+}
+
 function New-Dir($name) { $d = Join-Path $root $name; New-Item -ItemType Directory -Force $d | Out-Null; $d }
 
 try {
@@ -143,14 +155,7 @@ try {
         $app = Start-App $lockedDir
     } finally { $lock.Dispose() }
     Check ([IO.File]::ReadAllText($lockedFile) -ceq $original) '未成功读取时保留原文件'
-    $deadline = [DateTime]::UtcNow.AddSeconds(8)
-    do {
-        Start-Sleep -Milliseconds 100
-        $app.Process.Refresh()
-        $app.Handle = $app.Process.MainWindowHandle
-        $restored = $app.Handle -ne [IntPtr]::Zero -and (Near-Size $app (Window-State $app) 810 540)
-    } while (!$restored -and !$app.Process.HasExited -and [DateTime]::UtcNow -lt $deadline)
-    Check $restored '同一实例在解锁后恢复原窗口大小'
+    Check (Wait-SettingsWindow $app { Near-Size $app (Window-State $app) 810 540 }) '同一实例在解锁后恢复原窗口大小'
     Close-App $app
     $log = Get-ChildItem $logDir -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Raw
     Check ($log -match '设置读取失败 .*32' -and $log -match '设置重试读取成功' -and $log -notmatch 'Corrupt') '独占错误与损坏区分，重试成功'
@@ -174,18 +179,27 @@ try {
         $prompt = Window-State $app
         Click-Client $app ($prompt.W / (Scale $app) - 68) ($prompt.H / (Scale $app) - 39)
     } finally { $lock.Dispose() }
-    $deadline = [DateTime]::UtcNow.AddSeconds(8)
-    do {
-        Start-Sleep -Milliseconds 100
-        $app.Process.Refresh()
-        $app.Handle = $app.Process.MainWindowHandle
-        $ready = $app.Handle -ne [IntPtr]::Zero -and (Window-State $app).W -gt 500 * (Scale $app)
-    } while (!$ready -and !$app.Process.HasExited -and [DateTime]::UtcNow -lt $deadline)
-    Check $ready '临时模式可以进入主窗口'
+    Check (Wait-SettingsWindow $app { (Window-State $app).W -gt 500 * (Scale $app) }) '临时模式可以进入主窗口'
     Close-App $app
     $log = Get-ChildItem $logDir -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Raw
     Check ($log -match '使用临时设置，本次不保存' -and $log -notmatch '设置已保存') '选择临时模式后禁用写回'
     Check ((Get-FileHash $lockedFile).Hash -eq $before) '以临时模式正常退出时保留原文件'
+
+    '== 1d. 解除占用后内容不完整或文件暂时消失，继续等有效设置 =='
+    [IO.File]::WriteAllText($lockedFile, '{"window":')
+    $lock = [IO.File]::Open($lockedFile, 'Open', 'ReadWrite', 'None')
+    try {
+        $app = Start-App $lockedDir @('--lang', 'zh')
+        Check ($app.Process.MainWindowTitle -like '*设置文件正被其他程序占用*') '明确提示文件被占用'
+    } finally { $lock.Dispose() }
+    try {
+        Check (Wait-SettingsWindow $app { $app.Process.MainWindowTitle -like '*设置文件内容无效*' }) '解锁后提示内容无效'
+        Check ([IO.File]::ReadAllText($lockedFile) -ceq '{"window":') '不覆盖尚未写完的设置'
+        Remove-Item -LiteralPath $lockedFile
+        Check (Wait-SettingsWindow $app { $app.Process.MainWindowTitle -like '*找不到设置文件*' }) '等待期间文件被移走时更新提示'
+        [IO.File]::WriteAllText($lockedFile, $original)
+        Check (Wait-SettingsWindow $app { Near-Size $app (Window-State $app) 810 540 }) '有效文件恢复后自动进入原窗口'
+    } finally { Close-App $app }
 
     '== 2. 窗口被移动后退出，新位置被保存 =='
     $app = Start-App $dir

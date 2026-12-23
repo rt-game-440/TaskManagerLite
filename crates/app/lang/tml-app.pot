@@ -36,7 +36,7 @@ msgstr ""
 msgid "CPU"
 msgstr ""
 
-#: ui/app.slint:969
+#: ui/app.slint:974
 msgid "CPU {0}"
 msgstr ""
 
@@ -56,7 +56,11 @@ msgstr ""
 msgid "PID"
 msgstr ""
 
-#: ui/app.slint:998
+#: ui/app.slint:181
+msgid "{0} · 任务管理器 Lite"
+msgstr ""
+
+#: ui/app.slint:1003
 msgid "{0} 已经退出"
 msgstr ""
 
@@ -108,7 +112,7 @@ msgstr ""
 msgid "以管理员身份重启"
 msgstr ""
 
-#: ui/app.slint:179 ui/app.slint:223 ui/mini-window.slint:15
+#: ui/app.slint:228 ui/mini-window.slint:15
 msgid "任务管理器 Lite"
 msgstr ""
 
@@ -124,7 +128,7 @@ msgstr ""
 msgid "低于正常"
 msgstr ""
 
-#: ui/app.slint:215
+#: ui/app.slint:220
 msgid "使用临时设置"
 msgstr ""
 
@@ -188,7 +192,7 @@ msgstr ""
 msgid "内存"
 msgstr ""
 
-#: ui/app.slint:976
+#: ui/app.slint:981
 msgid "内存 {0}"
 msgstr ""
 
@@ -196,7 +200,7 @@ msgstr ""
 msgid "内存组合"
 msgstr ""
 
-#: ui/app.slint:787
+#: ui/app.slint:792
 msgid "分组"
 msgstr ""
 
@@ -256,7 +260,7 @@ msgstr ""
 msgid "启动类型"
 msgstr ""
 
-#: ui/app.slint:323 ui/sidebar.slint:145
+#: ui/app.slint:328 ui/sidebar.slint:145
 msgid "启动项"
 msgstr ""
 
@@ -308,7 +312,7 @@ msgstr ""
 msgid "完整转储…"
 msgstr ""
 
-#: ui/app.slint:799
+#: ui/app.slint:804
 msgid "定位进程"
 msgstr ""
 
@@ -324,7 +328,7 @@ msgstr ""
 msgid "导出包含敏感信息的列？"
 msgstr ""
 
-#: ui/app.slint:339
+#: ui/app.slint:344
 msgid "导出当前快照…"
 msgstr ""
 
@@ -380,7 +384,7 @@ msgstr ""
 msgid "已保存为 {0}。"
 msgstr ""
 
-#: ui/app.slint:999
+#: ui/app.slint:1004
 msgid "已取消以管理员身份重启"
 msgstr ""
 
@@ -388,19 +392,19 @@ msgstr ""
 msgid "已启用"
 msgstr ""
 
-#: ui/app.slint:1002
+#: ui/app.slint:1007
 msgid "已复制 {0} 的命令行"
 msgstr ""
 
-#: ui/app.slint:1004
+#: ui/app.slint:1009
 msgid "已复制 {0} 的行"
 msgstr ""
 
-#: ui/app.slint:1001
+#: ui/app.slint:1006
 msgid "已复制 {0} 的路径"
 msgstr ""
 
-#: ui/app.slint:1003
+#: ui/app.slint:1008
 msgid "已导出到 {0}"
 msgstr ""
 
@@ -412,7 +416,7 @@ msgstr ""
 msgid "已是管理员"
 msgstr ""
 
-#: ui/app.slint:983
+#: ui/app.slint:988
 msgid "已暂停刷新"
 msgstr ""
 
@@ -420,15 +424,15 @@ msgstr ""
 msgid "已禁用"
 msgstr ""
 
-#: ui/app.slint:996
+#: ui/app.slint:1001
 msgid "已结束 {0}"
 msgstr ""
 
-#: ui/app.slint:1006
+#: ui/app.slint:1011
 msgid "已设置亲和性：{0}"
 msgstr ""
 
-#: ui/app.slint:1005
+#: ui/app.slint:1010
 msgid "已设置优先级：{0}"
 msgstr ""
 
@@ -440,7 +444,7 @@ msgstr ""
 msgid "常规"
 msgstr ""
 
-#: ui/app.slint:787
+#: ui/app.slint:792
 msgid "平铺"
 msgstr ""
 
@@ -472,7 +476,7 @@ msgstr ""
 msgid "当前版本 {}。查询 GitHub 上的最新正式版，只在点击时联网，不会自动下载或安装。"
 msgstr ""
 
-#: ui/app.slint:321 ui/sidebar.slint:135
+#: ui/app.slint:326 ui/sidebar.slint:135
 msgid "性能"
 msgstr ""
 
@@ -500,6 +504,10 @@ msgstr ""
 msgid "打开文件位置"
 msgstr ""
 
+#: ui/app.slint:198
+msgid "找不到设置文件"
+msgstr ""
+
 #: ui/process-page.slint:329
 msgid "承载服务"
 msgstr ""
@@ -508,7 +516,7 @@ msgstr ""
 msgid "挂起"
 msgstr ""
 
-#: ui/app.slint:1008
+#: ui/app.slint:1013
 msgid "挂起 / 恢复：{0}"
 msgstr ""
 
@@ -540,43 +548,43 @@ msgstr ""
 msgid "搜索"
 msgstr ""
 
-#: ui/app.slint:331
+#: ui/app.slint:336
 msgid "搜索名称或 PID（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:660
+#: ui/app.slint:665
 msgid "搜索名称或发布者"
 msgstr ""
 
-#: ui/app.slint:328
+#: ui/app.slint:333
 msgid "搜索名称或发布者（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:332
+#: ui/app.slint:337
 msgid "搜索启动项"
 msgstr ""
 
-#: ui/app.slint:333
+#: ui/app.slint:338
 msgid "搜索服务"
 msgstr ""
 
-#: ui/app.slint:329
+#: ui/app.slint:334
 msgid "搜索服务（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:335
+#: ui/app.slint:340
 msgid "搜索进程"
 msgstr ""
 
-#: ui/app.slint:330
+#: ui/app.slint:335
 msgid "搜索进程、地址或端口（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:334
+#: ui/app.slint:339
 msgid "搜索连接"
 msgstr ""
 
-#: ui/app.slint:1000
+#: ui/app.slint:1005
 msgid "操作失败：{0}"
 msgstr ""
 
@@ -584,7 +592,7 @@ msgstr ""
 msgid "收起侧边栏"
 msgstr ""
 
-#: ui/app.slint:1007
+#: ui/app.slint:1012
 msgid "效率模式：{0}"
 msgstr ""
 
@@ -600,7 +608,7 @@ msgstr ""
 msgid "新启动"
 msgstr ""
 
-#: ui/app.slint:203
+#: ui/app.slint:208
 msgid "无法自动重试。请稍后重新启动，或先使用默认设置。本次更改和运行历史不会保存。"
 msgstr ""
 
@@ -612,7 +620,7 @@ msgstr ""
 msgid "暂停"
 msgstr ""
 
-#: ui/app.slint:1030
+#: ui/app.slint:1035
 msgid "暂停刷新"
 msgstr ""
 
@@ -620,7 +628,7 @@ msgstr ""
 msgid "暂停后数据与曲线都停止更新；状态栏右侧的“暂停刷新”/“继续刷新”可以快速切换。"
 msgstr ""
 
-#: ui/app.slint:195
+#: ui/app.slint:199
 msgid "暂时无法读取设置"
 msgstr ""
 
@@ -640,7 +648,7 @@ msgstr ""
 msgid "最近使用"
 msgstr ""
 
-#: ui/app.slint:324 ui/sidebar.slint:155
+#: ui/app.slint:329 ui/sidebar.slint:155
 msgid "服务"
 msgstr ""
 
@@ -664,7 +672,7 @@ msgstr ""
 msgid "来源"
 msgstr ""
 
-#: ui/app.slint:787
+#: ui/app.slint:792
 msgid "树形"
 msgstr ""
 
@@ -680,7 +688,7 @@ msgstr ""
 msgid "正在使用 ETW 统计"
 msgstr ""
 
-#: ui/app.slint:1010
+#: ui/app.slint:1015
 msgid "正在创建 {0} 的转储…"
 msgstr ""
 
@@ -704,8 +712,8 @@ msgstr ""
 msgid "正在等待管理员授权…"
 msgstr ""
 
-#: ui/app.slint:202
-msgid "正在自动重试。也可以先使用默认设置，本次更改和运行历史不会保存。"
+#: ui/app.slint:207
+msgid "正在自动重试。临时使用默认设置时，不保存更改和运行历史。"
 msgstr ""
 
 #: ui/process-page.slint:421
@@ -728,7 +736,7 @@ msgstr ""
 msgid "没有匹配的连接"
 msgstr ""
 
-#: ui/app.slint:997
+#: ui/app.slint:1002
 msgid "没有权限结束 {0}，可以以管理员身份重启后再试"
 msgstr ""
 
@@ -800,7 +808,7 @@ msgstr ""
 msgid "窗口置顶"
 msgstr ""
 
-#: ui/app.slint:1009
+#: ui/app.slint:1014
 msgid "窗口：{0}"
 msgstr ""
 
@@ -852,7 +860,7 @@ msgstr ""
 msgid "结束关键进程？"
 msgstr ""
 
-#: ui/app.slint:799 ui/process-page.slint:370
+#: ui/app.slint:804 ui/process-page.slint:370
 msgid "结束进程"
 msgstr ""
 
@@ -868,7 +876,7 @@ msgstr ""
 msgid "结束选中的进程"
 msgstr ""
 
-#: ui/app.slint:1030
+#: ui/app.slint:1035
 msgid "继续刷新"
 msgstr ""
 
@@ -896,7 +904,7 @@ msgstr ""
 msgid "设为实时"
 msgstr ""
 
-#: ui/app.slint:322 ui/sidebar.slint:192
+#: ui/app.slint:327 ui/sidebar.slint:192
 msgid "设置"
 msgstr ""
 
@@ -916,7 +924,11 @@ msgstr ""
 msgid "设置保存在 {0}"
 msgstr ""
 
-#: ui/app.slint:194
+#: ui/app.slint:197
+msgid "设置文件内容无效"
+msgstr ""
+
+#: ui/app.slint:196
 msgid "设置文件正被其他程序占用"
 msgstr ""
 
@@ -984,11 +996,11 @@ msgstr ""
 msgid "进入或退出迷你窗口。"
 msgstr ""
 
-#: ui/app.slint:326 ui/sidebar.slint:125
+#: ui/app.slint:331 ui/sidebar.slint:125
 msgid "进程"
 msgstr ""
 
-#: ui/app.slint:962
+#: ui/app.slint:967
 msgid "进程 {0}"
 msgstr ""
 
@@ -1016,7 +1028,7 @@ msgstr ""
 msgid "远程地址"
 msgstr ""
 
-#: ui/app.slint:325 ui/sidebar.slint:165
+#: ui/app.slint:330 ui/sidebar.slint:165
 msgid "连接"
 msgstr ""
 
@@ -1024,7 +1036,7 @@ msgstr ""
 msgid "迷你模式"
 msgstr ""
 
-#: ui/app.slint:338
+#: ui/app.slint:343
 msgid "迷你模式（Ctrl+M）"
 msgstr ""
 
@@ -1044,7 +1056,7 @@ msgstr ""
 msgid "重启"
 msgstr ""
 
-#: ui/app.slint:210
+#: ui/app.slint:215
 msgid "错误码 {0}"
 msgstr ""
 

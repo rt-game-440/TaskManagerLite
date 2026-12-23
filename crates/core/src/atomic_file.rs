@@ -2,8 +2,30 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use windows::Win32::Foundation::{GENERIC_WRITE, HANDLE};
+use windows::Win32::Storage::FileSystem::{
+    DELETE, FILE_DISPOSITION_INFO, FILE_SHARE_DELETE, FileDispositionInfo, SetFileInformationByHandle,
+};
+
+/// 新建文件时拿到的删除权限可能在按路径重新打开时已不可用。用原句柄标记删除。
+fn discard(file: fs::File, path: &Path) {
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let marked = unsafe {
+        SetFileInformationByHandle(
+            HANDLE(file.as_raw_handle()), FileDispositionInfo, std::ptr::from_ref(&info).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )
+    };
+    drop(file);
+    if marked.is_err() {
+        // 某些文件系统不支持按句柄标记删除。清理不能掩盖最初的写入错误。
+        let _ = fs::remove_file(path);
+    }
+}
 
 /// 临时文件与目标同目录，保证改名不跨卷。创建冲突时不触碰其他实例或上次留下的文件。
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -16,16 +38,19 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             continue;
         }
         let tmp = dir.join(name);
-        let mut file = match fs::File::create_new(&tmp) {
+        let mut file = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .access_mode(GENERIC_WRITE.0 | DELETE.0)
+            .share_mode(FILE_SHARE_DELETE.0)
+            .open(&tmp)
+        {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             other => other?,
         };
-        let result = file.write_all(bytes).and_then(|()| file.sync_all());
-        drop(file);
-        let result = result.and_then(|()| fs::rename(&tmp, path));
+        let result = file.write_all(bytes).and_then(|()| file.sync_all()).and_then(|()| fs::rename(&tmp, path));
         if result.is_err() {
-            // 清理失败不能掩盖最初的写入错误（例如磁盘空间不足）。
-            let _ = fs::remove_file(&tmp);
+            discard(file, &tmp);
         }
         return result;
     }

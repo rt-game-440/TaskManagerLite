@@ -7,13 +7,13 @@
 #   2. 进程树视图：多出“层级”列，层级满足先序遍历（每行的层级不超过上一行加 1），子进程的层级 >= 1。
 #   3. 分组视图：多出“分组”“层级”列，应用在前、后台进程在后，后台进程层级为 0，应用内部层级满足先序遍历。
 #   4. 性能快照：表头、各资源的当前数值、曲线数据（时间窗口内、按时间升序、距今在 [-60, 0]）、内存使用率与已用/总量一致。
-#   5. 写文件失败（目录不存在）：不崩溃，日志记录错误码 3；不写任何内容。
+#   5. 写文件失败（目录不存在或禁止删除）：不崩溃，记录错误码，不残留文件。
 #   6. 复制所选行（`--menu-action copy-row:<pid>`，平铺与分组）：剪贴板里是制表符分隔的一行，列与导出一致。
 #   7. 键盘 Ctrl+C（真实按键，可用 -SkipKeyboard 跳过）：进程页用方向键选中一行后 Ctrl+C 复制该行；搜索框有焦点时不触发复制所选行。
 #   8. 界面操作（真实鼠标与按键，同样受 -SkipKeyboard 控制）：右键表头 -> “导出为 CSV…” -> 敏感列提示（Esc 取消不弹保存对话框；
 #      “继续导出”后弹出系统保存对话框，Esc 取消不报错；粘贴路径回车后写出文件）；性能页点“导出当前快照…”保存。
 #      按钮位置按客户区尺寸、居中的对话框推算（窗口宽度 >= 900 时侧边栏 160 逻辑像素）。
-# 只结束自己启动的进程；剪贴板原有文本在结束时还原。
+# 只结束自己启动的进程，结束时还原剪贴板。
 # 用法：pwsh scripts/test-export-csv.ps1 [-Exe target/release/TaskManagerLite.exe] [-SkipKeyboard]
 # 键盘部分需要交互式桌面，且运行期间不要动键盘鼠标和窗口焦点。
 param(
@@ -22,6 +22,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/clipboard.ps1"
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -80,6 +81,7 @@ public static class Win {
 
 [void][Win]::SetProcessDPIAware()
 $exePath = (Resolve-Path $Exe).Path
+$savedClip = Save-TestClipboard
 $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-export-test-$(Get-Random)"
 New-Item -ItemType Directory -Force $root | Out-Null
 $failures = New-Object System.Collections.Generic.List[string]
@@ -151,7 +153,6 @@ function Start-UiApp {
     if ($script:main -eq [IntPtr]::Zero) { throw '等不到主窗口' }
 }
 
-$savedClip = try { Get-Clipboard -Raw -ErrorAction Stop } catch { $null }
 $child = $null
 $app = $null
 try {
@@ -162,7 +163,7 @@ try {
     Start-Sleep -Milliseconds 800
     if ($child.HasExited) { throw '子进程没有启动' }
     $expectedCmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($child.Id)").CommandLine
-    "子进程 PID=$($child.Id) 命令行=$expectedCmd"
+    "测试子进程 PID=$($child.Id)"
     $myPid = $child.Id
 
     $details = '"detail_columns":[{"id":"user"},{"id":"path"},{"id":"command_line"},{"id":"threads"},{"id":"cpu_time"}]'
@@ -294,6 +295,22 @@ try {
     Check ($e.ExitCode -ne 0) '导出失败返回非零退出码'
     Check (-not (Test-Path $f)) '没有写出文件'
     Check ($log -match '导出 进程列表 失败 错误码=3') '日志记录失败与错误码 3（找不到路径），应用没有崩溃'
+
+    '=== 5b. 可新建和写入，但禁止删除 ==='
+    $e = New-Env 'no-delete' ''
+    $dest = (New-Item -ItemType Directory -Path (Join-Path $e.Dir '报表')).FullName
+    $before = Get-Acl -LiteralPath $dest
+    $acl = Get-Acl -LiteralPath $dest
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'DeleteSubdirectoriesAndFiles', 'Deny'))
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'Delete', 'ObjectInherit', 'InheritOnly', 'Deny'))
+    try {
+        Set-Acl -LiteralPath $dest -AclObject $acl
+        $f = Join-Path $dest '新建.csv'
+        $log = Run-Export $e "process=$f"
+        Check ($e.ExitCode -ne 0 -and $log -match '导出 进程列表 失败 错误码=5\b') '权限不足时保留错误码 5'
+        Check (@(Get-ChildItem -LiteralPath $dest -Force).Count -eq 0) '失败后没有报表或临时文件'
+    } finally { Set-Acl -LiteralPath $dest -AclObject $before }
 
     '=== 6. 复制所选行（--menu-action copy-row） ==='
     $copyEnv = New-Env 'copy' ''
@@ -451,11 +468,14 @@ try {
     }
 }
 finally {
-    if ($app -and -not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(3000) }
-    if ($child -and -not $child.HasExited) { $child.Kill(); [void]$child.WaitForExit(3000) }
-    if ($null -ne $savedClip) { Set-Clipboard -Value $savedClip } else { Set-Clipboard -Value $null }
-    Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
-    Remove-Item Env:TML_INSTANCE_ID -ErrorAction SilentlyContinue
+    try {
+        if ($app -and -not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(3000) }
+        if ($child -and -not $child.HasExited) { $child.Kill(); [void]$child.WaitForExit(3000) }
+    } finally {
+        Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item Env:TML_INSTANCE_ID -ErrorAction SilentlyContinue
+        Restore-TestClipboard $savedClip
+    }
 }
 
 if ($failures.Count -gt 0) { "失败 $($failures.Count) 项："; $failures | ForEach-Object { "  - $_" }; exit 1 }

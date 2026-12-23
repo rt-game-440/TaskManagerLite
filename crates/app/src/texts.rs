@@ -29,7 +29,7 @@ pub fn tree_report(r: &tml_core::EndTreeReport) -> String {
     let counts = trf("已结束 {0}，已退出 {1}，未执行 {2}，失败 {3}", &[&r.ended, &r.gone, &r.skipped, &r.failed.len()]);
     if r.root_gone {
         trf("根进程已退出。{0}", &[&counts])
-    } else if r.failed.iter().any(|(_, e)| matches!(e, tml_core::EndError::AccessDenied)) {
+    } else if r.failed.iter().map(|(_, e)| e).chain(r.unverified.values()).any(|e| matches!(e, tml_core::EndError::AccessDenied)) {
         trf("{0}。部分进程权限不足", &[&counts])
     } else {
         counts
@@ -1117,7 +1117,7 @@ mod tests {
         let report = EndTreeReport {
             ended: 2, gone: 1, skipped: 3,
             failed: vec![(ProcessKey { pid: 17, create_time: 1 }, EndError::AccessDenied)],
-            root_gone: false,
+            ..Default::default()
         };
         assert_eq!(tree_report(&report), "已结束 2，已退出 1，未执行 3，失败 1。部分进程权限不足");
     }

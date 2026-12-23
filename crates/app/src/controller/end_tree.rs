@@ -74,8 +74,11 @@ impl Controller {
                 self.ask(CONFIRM_TREE, Vec::new(), name, count as i32, critical);
             }
             Ok(EndTreeOutcome::Finished(report)) => {
+                for (key, error) in &report.unverified {
+                    self.log.borrow_mut().end_error("核对父进程", key.pid, error);
+                }
                 for (key, error) in &report.failed {
-                    self.log.borrow_mut().end_error(key.pid, error);
+                    self.log.borrow_mut().end_error("结束进程", key.pid, error);
                 }
                 self.log.borrow_mut().line(format!(
                     "结束进程树 已结束={} 已退出={} 未执行={} 失败={}",

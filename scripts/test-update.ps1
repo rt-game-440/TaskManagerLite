@@ -39,7 +39,7 @@ $routes = @{
     '/limited' = @(403, '{"message":"API rate limit exceeded"}')
     '/broken'  = @(500, 'oops')
     '/garbage' = @(200, '<html>not json</html>')
-    '/badtag'  = @(200, (@{ tag_name = 'nightly'; html_url = $page } | ConvertTo-Json))
+    '/badtag'  = @(200, (@{ tag_name = 'nightly-私有标记/192.0.2.37'; html_url = $page } | ConvertTo-Json))
 }
 
 $server = Start-ThreadJob -ArgumentList $port, $routes -ScriptBlock {
@@ -86,27 +86,28 @@ function Run-Check($url) {
 
 $base = "http://localhost:$port"
 $cases = @(
-    @('发现新版本', "$base/newer", "结果=有新版本 最新版=99\.0\.0 发布页=$([regex]::Escape("$page/tag/v99.0.0"))"),
+    @('发现新版本', "$base/newer", '结果=有新版本 最新版=99\.0\.0 发布页=版本详情'),
     @('同版本为最新', "$base/same", "结果=最新 最新版=$([regex]::Escape($current))"),
     @('旧版本不提示降级', "$base/older", '结果=最新 最新版=0\.0\.1'),
-    @('不可信发布页退回 Releases 列表', "$base/evil", "结果=有新版本 最新版=99\.0\.0 发布页=$([regex]::Escape($page)) "),
-    @('404 视为没有正式发布', "$base/missing", '结果=失败 原因=NoRelease'),
-    @('403 视为限流', "$base/limited", '结果=失败 原因=RateLimited'),
-    @('其他 HTTP 状态', "$base/broken", '结果=失败 原因=Http\(500\) 错误码=Some\(500\)'),
-    @('非 JSON 响应', "$base/garbage", '结果=失败 原因=BadResponse'),
-    @('非法标签', "$base/badtag", '结果=失败 原因=BadTag\("nightly"\)'),
-    @('连不上服务器', "http://localhost:$deadPort/x", '结果=失败 原因=Unreachable\(12029\)')
+    @('不可信发布页退回 Releases 列表', "$base/evil", '结果=有新版本 最新版=99\.0\.0 发布页=发布列表'),
+    @('404 视为没有正式发布', "$base/missing", '结果=失败 原因=无正式发布'),
+    @('403 视为限流', "$base/limited", '结果=失败 原因=请求过于频繁'),
+    @('其他 HTTP 状态', "$base/broken", '结果=失败 原因=HTTP 错误码=Some\(500\)'),
+    @('非 JSON 响应', "$base/garbage", '结果=失败 原因=响应无效'),
+    @('非法标签', "$base/badtag", '结果=失败 原因=标签无效'),
+    @('连不上服务器', "http://localhost:$deadPort/x", '结果=失败 原因=连接失败 错误码=Some\(12029\)')
 )
-if (-not $SkipTimeout) { $cases += , @('超时', "$base/slow", '结果=失败 原因=Timeout') }
+if (-not $SkipTimeout) { $cases += , @('超时', "$base/slow", '结果=失败 原因=超时') }
 
 try {
     foreach ($c in $cases) {
         $line = Run-Check $c[1]
-        Check $c[0] ($line -match $c[2]) $line
+        $safe = $line -notmatch 'https?://|私有标记|192\.0\.2\.37|nightly'
+        Check $c[0] ($safe -and $line -match $c[2]) $(if ($safe) { $line } else { '日志包含地址或标签原文' })
     }
     # 日志不记发布说明正文。
     $line = Run-Check "$base/newer"
-    Check '日志不含发布说明正文' ($line -notmatch '模拟发布说明') $line
+    Check '日志不含发布说明正文和地址' ($line -notmatch '模拟发布说明|https?://')
 } finally {
     try { Invoke-WebRequest "$base/quit" -TimeoutSec 20 | Out-Null } catch {}
     $requests = Receive-Job $server -Wait -AutoRemoveJob

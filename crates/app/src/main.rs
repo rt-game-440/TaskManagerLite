@@ -61,11 +61,21 @@ enum Recovery {
     Loaded(Box<Settings>),
 }
 
+fn show_read_error(dialog: &SettingsRecovery, error: std::io::Error) {
+    use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, WIN32_ERROR};
+    let code = error.raw_os_error().unwrap_or(0);
+    dialog.set_error_code(code);
+    dialog.set_issue(match WIN32_ERROR(code as u32) {
+        ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION => SettingsReadIssue::Busy,
+        _ => SettingsReadIssue::Unreadable,
+    });
+}
+
 /// 尚未读到原设置时不启动控制器，避免退出、改偏好和保存运行历史等入口写回默认值。
 fn recover_settings(store: Store, error: std::io::Error) -> Result<Recovery, slint::PlatformError> {
     let dialog = SettingsRecovery::new()?;
     i18n::apply_slint();
-    dialog.set_error_code(error.raw_os_error().unwrap_or(0));
+    show_read_error(&dialog, error);
     let choice = Rc::new(Cell::new(Recovery::Close));
     let temporary = choice.clone();
     let poll = Rc::new(Timer::default());
@@ -92,12 +102,18 @@ fn recover_settings(store: Store, error: std::io::Error) -> Result<Recovery, sli
         poll.start(TimerMode::Repeated, Duration::from_millis(100), move || {
             let Some(dialog) = weak.upgrade() else { return };
             match rx.try_recv() {
-                Ok(Ok((s, LoadOutcome::Loaded))) => {
-                    recovered.set(Recovery::Loaded(Box::new(s)));
-                    let _ = slint::quit_event_loop();
+                Ok(Ok((s, outcome))) => {
+                    dialog.set_error_code(0);
+                    match outcome {
+                        LoadOutcome::Loaded => {
+                            recovered.set(Recovery::Loaded(Box::new(s)));
+                            let _ = slint::quit_event_loop();
+                        }
+                        LoadOutcome::Corrupt => dialog.set_issue(SettingsReadIssue::Invalid),
+                        LoadOutcome::Missing => dialog.set_issue(SettingsReadIssue::Missing),
+                    }
                 }
-                Ok(Ok(_)) => dialog.set_error_code(0),
-                Ok(Err(e)) => dialog.set_error_code(e.raw_os_error().unwrap_or(0)),
+                Ok(Err(e)) => show_read_error(&dialog, e),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => dialog.set_retrying(false),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
@@ -177,7 +193,7 @@ fn main() -> Result<ExitCode, slint::PlatformError> {
     log.line(format!("设置 {outcome:?} 窗口={:?}", loaded.window));
     // 被 IFEO 重定向启动时，第一个参数是 taskmgr.exe 的路径（其余页签参数同理），本程序不使用它们。
     if tml_core::launched_as_taskmgr_debugger(&std::env::args().collect::<Vec<_>>()) {
-        log.line("由 Taskmgr.exe 的 IFEO 重定向启动");
+        log.line("由 IFEO 重定向启动");
     }
     // 意愿为开启时核对登记是否仍指向本 exe（只读一个注册表值）；失效的处理入口在设置页。
     if loaded.replace_taskmgr
