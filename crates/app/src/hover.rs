@@ -1,7 +1,7 @@
 //! 性能曲线的悬停提示（#81）：把鼠标位置变成“引导线、曲线上的圆点、提示卡片的文字与位置”。
 //!
 //! 数值与时间直接取曲线现有的历史（`History::hover` 找到的就是曲线实际绘制的那个点，长窗口是该桶的最大值与均值），
-//! CPU、磁盘曲线再带上该点当时占用最高的进程（`peak::ProcNames` 里查名字）；不额外采集任何东西。
+//! 有峰值进程标识时从 `peak::ProcNames` 查当时的进程名，不额外采集。
 //! 纯逻辑，不依赖界面对象，可直接单测；界面接线在 `controller/hover.rs`。
 
 use crate::i18n::trf;
@@ -97,7 +97,7 @@ pub struct Shown {
     /// 卡片每一行的文字，第一行是主数值。
     pub lines: Vec<String>,
     pub hover: Hover,
-    /// 峰值进程的 PID（只有 CPU、磁盘曲线的点带进程；名字已被淘汰时也没有）。
+    /// 峰值进程的 PID（未采集或名字已被淘汰时没有）。
     pub pid: Option<u32>,
 }
 
@@ -112,11 +112,6 @@ fn value_text(kind: ResourceKind, v: f64, memory_total: u64) -> String {
         ResourceKind::Network => format::rate(v),
         _ => format::percent(v as f32),
     }
-}
-
-/// 曲线是否记录峰值进程：CPU、磁盘有；内存、GPU 没有这个概念；网络没有进程级数据。
-pub fn has_process(kind: ResourceKind) -> bool {
-    matches!(kind, ResourceKind::Cpu | ResourceKind::Disk)
 }
 
 pub fn build(i: &Input) -> Shown {
@@ -147,7 +142,7 @@ fn point_lines(i: &Input, p: &Pt) -> (Vec<String>, Option<(f64, f64)>, Option<u3
             lines.push(texts::hover_ago(p.age, false));
         }
     }
-    let who = has_process(i.kind).then(|| i.names.get(p.who)).flatten();
+    let who = i.names.get(p.who);
     if let Some((pid, name)) = who {
         lines.push(texts::hover_top_process(i.kind, i.disks > 1, name, pid));
     }
@@ -274,11 +269,17 @@ mod tests {
         assert!((dx - x).abs() < 1e-9);
         // 圆点高度与曲线路径的 y 一致：y = h * (1 - v / scale)。
         assert!((dy - 300.0 * (1.0 - 0.975)).abs() < 1e-9, "{dy}");
-        // 内存、网络、GPU 不显示进程。
-        for kind in [ResourceKind::Memory, ResourceKind::Network, ResourceKind::Gpu] {
+        for (kind, label) in [
+            (ResourceKind::Memory, "内存最高"),
+            (ResourceKind::Network, "全机收发最高"),
+            (ResourceKind::Gpu, "GPU 最高"),
+        ] {
             let s = build(&input(kind, &h, &names, now, Window::Sec60, (x, 100.0)));
-            assert_eq!(s.lines.len(), 2, "{kind:?}: {:?}", s.lines);
-            assert_eq!(s.pid, None);
+            assert_eq!(s.lines[2], format!("{label}：burner.exe（PID 4242）"));
+            assert_eq!(s.pid, Some(4242));
+            let idle = build(&input(kind, &h, &names, now, Window::Sec60, (600.0, 100.0)));
+            assert_eq!(idle.lines.len(), 2);
+            assert_eq!(idle.pid, None);
         }
         // 引导线跟着鼠标，不是吸附到点。
         let off = build(&input(ResourceKind::Cpu, &h, &names, now, Window::Sec60, (x + 3.0, 100.0)));

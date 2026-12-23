@@ -201,12 +201,15 @@ pub fn hover_mean(value: &str) -> String {
     trf("均值 {0}", &[&value])
 }
 
-/// 悬停时刻占用最高的进程。磁盘速率是整机口径（进程的读写不区分物理磁盘），有多块磁盘时注明。
+/// 悬停时刻占用最高的进程。磁盘读写和网络收发均为整机口径。
 pub fn hover_top_process(kind: crate::ResourceKind, multi_disk: bool, name: &str, pid: u32) -> String {
     let label = match kind {
         crate::ResourceKind::Disk if multi_disk => tr("全部磁盘读写最高"),
         crate::ResourceKind::Disk => tr("读写最高"),
-        _ => tr("CPU 最高"),
+        crate::ResourceKind::Cpu => tr("CPU 最高"),
+        crate::ResourceKind::Memory => tr("内存最高"),
+        crate::ResourceKind::Network => tr("全机收发最高"),
+        crate::ResourceKind::Gpu => tr("GPU 最高"),
     };
     trf("{0}：{1}（PID {2}）", &[&label, &name, &pid])
 }

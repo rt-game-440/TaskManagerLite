@@ -166,16 +166,89 @@ fn active_gpus_column_is_independent_and_restores_width_and_sort() {
     assert_eq!(c.state.borrow().details[0].column, Gpu);
 }
 
+/// 语言是进程全局状态。请求截图时仅在独立进程中运行指定用例，避免干扰并行的中文断言。
+fn hover_fixture(test: &str, output_var: &str) -> Option<(AppWindow, Rc<Controller>, Option<std::path::PathBuf>)> {
+    let output = std::env::var_os(output_var).map(std::path::PathBuf::from);
+    if output.is_some() && std::env::var_os("TML_HOVER_CHILD").is_none() {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::{test}")])
+            .env("TML_HOVER_CHILD", "1")
+            .output().expect("启动独立截图测试");
+        let log = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && log.contains("1 passed"),
+            "截图测试 {test} 未通过：{log}{}", String::from_utf8_lossy(&result.stderr));
+        return None;
+    }
+    let (ui, c, _) = fixture();
+    let english = output.is_some() && std::env::var("TML_LANG").as_deref() == Ok("en");
+    if english { crate::i18n::set_lang(crate::i18n::Lang::En); }
+    ui.invoke_set_dark(!english);
+    Some((ui, c, output))
+}
+
+#[test]
+fn peak_hover_uses_historical_processes_and_device_ids() {
+    use slint::platform::{WindowEvent, update_timers_and_animations};
+    let Some((ui, c, shots)) = hover_fixture("peak_hover_uses_historical_processes_and_device_ids", "TML_PEAK_SHOTS") else { return };
+    ui.set_page(crate::settings::PERFORMANCE_PAGE);
+    let window = ui.window();
+    window.set_size(slint::LogicalSize::new(1024.0, 680.0));
+    c.on_sample(sample(0.0, Some(vec![])));
+    let mut editor = p(10, 0, "Editor.exe");
+    editor.private_working_set = 2 << 30;
+    let mut transfer = p(11, 0, "VeryLongDownloadClientForTestingTextOverflow.exe");
+    transfer.net_rate = Some(65536.0);
+    let mut data = sample(0.0, Some(vec![editor, transfer, p(12, 0, "Game.exe")]));
+    data.system.memory_total = 16 << 30;
+    data.system.memory_used = 8 << 30;
+    data.readings.push((resources::MEMORY.into(), Some(data.system.memory_used as f64)));
+    for id in ["network:1", "network:2"] {
+        data.networks.push(tml_core::NetworkAdapter {
+            id: id.into(), name: "Ethernet".into(), recv: Some(65536.0), send: Some(0.0), ..Default::default()
+        });
+        data.readings.push((id.into(), Some(65536.0)));
+    }
+    for (id, index) in [("gpu:b:0", 2), ("gpu:a:0", 0)] {
+        data.gpus.push(tml_core::Gpu {
+            id: id.into(), name: "Graphics".into(), usage: Some(45.0), peak_process: Some(index), ..Default::default()
+        });
+    }
+    data.readings.extend([("gpu:a:0".into(), Some(45.0)), ("gpu:b:0".into(), Some(45.0))]);
+    c.on_sample(data);
+    // 固定绘制时间，避免多次截图耗时超过最后一个点的悬停范围。
+    let now = Instant::now();
+    // 历史快照里的进程已退出，PID 被复用。悬停不能按当前列表重新查名字。
+    let mut reused = p(10, 0, "Other.exe");
+    reused.key.create_time += 1;
+    c.state.borrow_mut().snapshot.processes = vec![reused];
+    for (id, name) in [
+        ("memory", "Editor.exe"), ("gpu:b:0", "Game.exe"), ("gpu:a:0", "Editor.exe"),
+        ("network:1", "VeryLongDownloadClient"), ("network:2", "VeryLongDownloadClient"),
+    ] {
+        assert!(c.select_resource(id));
+        window.take_snapshot().unwrap();
+        c.update_resources(&c.state.borrow(), now);
+        let w = ui.get_graph_width();
+        let position = slint::LogicalPosition::new(ui.get_graph_x() + w - 2.0, ui.get_graph_y() + 40.0);
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        update_timers_and_animations();
+        let hover = ui.get_graph_hover();
+        assert!(hover.active && hover.dot_visible, "{id}");
+        assert!(hover.card_x >= 0.0 && hover.card_x + hover.card_width < w);
+        let line = hover.lines.row_data(2).unwrap();
+        assert!(line.contains(name), "{id} {line}");
+        if let Some(dir) = &shots {
+            let path = dir.join(format!("{}.bmp", id.replace(':', "-")));
+            crate::screenshot::write_bmp(&path, &window.take_snapshot().unwrap()).unwrap();
+        }
+    }
+}
+
 #[test]
 fn active_gpus_long_cell_hover() {
     use slint::platform::{WindowEvent, update_timers_and_animations};
-    let (ui, c, _) = fixture();
-    let shot = std::env::var_os("TML_GPU_TIP_SHOT");
-    let english = shot.is_some() && std::env::var("TML_LANG").as_deref() == Ok("en");
-    if english {
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-    }
-    ui.invoke_set_dark(!english);
+    let Some((ui, c, shot)) = hover_fixture("active_gpus_long_cell_hover", "TML_GPU_TIP_SHOT") else { return };
     let window = ui.window();
     window.set_size(slint::LogicalSize::new(1080.0, 520.0));
     let cols = ui.global::<Columns>();
@@ -207,10 +280,7 @@ fn active_gpus_long_cell_hover() {
     update_timers_and_animations();
     let frame = window.take_snapshot().unwrap();
     if let Some(path) = shot {
-        crate::screenshot::write_bmp(std::path::Path::new(&path), &frame).unwrap();
-    }
-    if english {
-        crate::i18n::set_lang(crate::i18n::Lang::Zh);
+        crate::screenshot::write_bmp(&path, &frame).unwrap();
     }
     let changed = before.as_bytes().iter().zip(frame.as_bytes()).filter(|(a, b)| a != b).count();
     assert!(changed > 1000, "悬停应显示完整显卡信息");

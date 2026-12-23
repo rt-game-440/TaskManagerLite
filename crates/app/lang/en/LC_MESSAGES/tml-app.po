@@ -769,8 +769,8 @@ msgid "状态"
 msgstr "Status"
 
 #: ui/settings-page.slint:346
-msgid "用 Windows 事件追踪（ETW）统计每个进程实际发生的磁盘读写，同时提供“详细信息”里的进程“网络”列。需要以管理员身份运行，否则磁盘使用系统的 I/O 计数（含网络与设备 I/O），“网络”列显示“—”。"
-msgstr "Uses Event Tracing for Windows (ETW) to count the disk reads and writes each process actually makes, and also feeds the process Network column in Details. Requires running as administrator; otherwise disk uses the system I/O counters (including network and device I/O) and the Network column shows \"—\"."
+msgid "用 Windows 事件追踪（ETW）统计进程的实际磁盘读写，并为“网络”列和网络曲线的“全机收发最高”提示提供数据。需要管理员权限。未启用或权限不足时，磁盘使用系统 I/O 计数（含网络与设备 I/O），“网络”列显示“—”，网络曲线不显示峰值进程。"
+msgstr "Uses Event Tracing for Windows (ETW) for actual disk I/O, the Network column and the top process across all adapters in network charts. Requires administrator rights. When off or unavailable, disk uses system I/O counters (including network and device I/O), the Network column shows — and network charts omit the top process."
 
 #: ui/settings-page.slint:227
 msgid "登录 Windows 后在托盘中启动，不打开窗口。"
