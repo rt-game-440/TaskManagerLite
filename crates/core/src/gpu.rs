@@ -1,5 +1,6 @@
 //! GPU PDH 采样。按物理引擎先跨进程求和，再取最忙引擎作为整卡利用率。
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use windows::core::PCWSTR;
 use windows::Win32::System::Performance::*;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
@@ -14,6 +15,13 @@ pub struct Gpu {
     pub dedicated: Option<f64>,
     pub shared: Option<f64>,
     pub engines: Vec<(String, f64)>,
+}
+
+/// 编号与型号来自同一份采样的性能页设备清单，保留旧快照时也不会串卡。
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ActiveGpu {
+    pub index: usize,
+    pub name: Arc<str>,
 }
 
 // DXGI 是设备清单的来源；PDH 还可能包含软件渲染器等实例，不能直接拿来生成卡片。
@@ -87,15 +95,14 @@ impl GpuProbe {
             Some(this)
         }
     }
-    /// 采一次样。`per_process` 为真时，顺带从同一份 `GPU Engine` 读数里按 PID 聚合进程级占用
-    /// （见 [`process_usage`]）；为假时不做聚合，返回 `None`，不增加任何开销。
-    pub fn sample(&mut self, per_process: bool) -> (Vec<Gpu>, Option<ProcessUsage>) {
+    /// 两个进程列按需共享同一次 GPU Engine 读取。只采系统指标时传空切片。
+    pub fn sample(&mut self, processes: &mut [crate::Process], usage: bool, active: bool) -> Vec<Gpu> {
         if self.refreshed.elapsed().as_secs() >= 5 {
             if let Some(adapters) = adapters() { self.adapters = adapters; }
             self.refreshed = std::time::Instant::now();
         }
         unsafe {
-            if PdhCollectQueryData(self.query) != 0 { return (attach_readings(&self.adapters, vec![]), None); }
+            if PdhCollectQueryData(self.query) != 0 { return vec![]; }
             let ready = std::mem::replace(&mut self.ready, true);
             let arrays: Vec<_> = self.counters.iter().map(|c| {
                 let (mut bytes, mut count) = (0, 0);
@@ -110,15 +117,52 @@ impl GpuProbe {
                             .then(|| v.szName.to_string().ok().map(|n| (n, value))).flatten()
                     }).collect()
             }).collect();
-            let processes = if per_process && ready { process_usage(&arrays[0]) } else { None };
-            (attach_readings(&self.adapters, aggregate(&arrays, ready)), processes)
+            let gpus = attach_readings(&self.adapters, aggregate(&arrays, ready));
+            if ready && !processes.is_empty() {
+                if usage {
+                    apply_usage(processes, process_usage(&arrays[0]).as_ref());
+                }
+                if active {
+                    apply_active_gpus(processes, &gpus, &arrays[0]);
+                }
+            }
+            gpus
         }
+    }
+}
+
+/// 只识别性能页已匹配到的硬件。无有效引擎读数时保留 None，有读数但空闲时写入空列表。
+fn apply_active_gpus(processes: &mut [crate::Process], gpus: &[Gpu], rows: &[(String, f64)]) {
+    let cards: HashMap<_, _> = gpus.iter().enumerate().filter_map(|(index, gpu)| {
+        let key = gpu.id.strip_prefix("gpu:")?.split_once(':')?;
+        Some((key, ActiveGpu { index, name: gpu.name.as_str().into() }))
+    }).collect();
+    let mut by_pid = HashMap::<u32, Vec<ActiveGpu>>::new();
+    let mut available = false;
+    for (instance, value) in rows {
+        // 确认计数器可用后，跳过其余空闲引擎，避免为大量零值解析实例名。
+        if available && *value == 0.0 { continue; }
+        let Some((pid, engine)) = split_pid(instance) else { continue };
+        let Some((device, engine)) = engine.split_once("_eng_") else { continue };
+        let Some((number, kind)) = engine.split_once("_engtype_") else { continue };
+        if number.parse::<u32>().is_err() || kind.is_empty() { continue; }
+        let Some(card) = identity(device).and_then(|key| cards.get(&key)) else { continue };
+        available = true;
+        if *value > 0.0 {
+            let list = by_pid.entry(pid).or_default();
+            if let Err(i) = list.binary_search_by_key(&card.index, |g| g.index) {
+                list.insert(i, card.clone());
+            }
+        }
+    }
+    for p in processes {
+        p.active_gpus = available.then(|| by_pid.remove(&p.key.pid).unwrap_or_default());
     }
 }
 
 /// 各进程的 GPU 占用，百分比（0–100），键为 PID。只含当前有 GPU 引擎实例的进程；
 /// 不在表里的进程没有任何 GPU 上下文，视为 0。
-pub(crate) type ProcessUsage = HashMap<u32, f32>;
+type ProcessUsage = HashMap<u32, f32>;
 
 /// 从实例名 `pid_<PID>_luid_..._phys_..._eng_..._engtype_...` 取出 PID 和 PID 之后的引擎标识。
 /// 名字不符合格式时返回 `None`（调用方忽略该实例，不报错）。
@@ -131,7 +175,7 @@ fn split_pid(name: &str) -> Option<(u32, &str)> {
 
 /// 把聚合结果写到快照的每个进程上。`usage` 为 `None`（计数器不可用或尚无有效基线）时保持 `None`（显示“—”）；
 /// 否则不在表里的进程记为 0。
-pub(crate) fn apply_usage(processes: &mut [crate::snapshot::Process], usage: Option<&ProcessUsage>) {
+fn apply_usage(processes: &mut [crate::snapshot::Process], usage: Option<&ProcessUsage>) {
     for p in processes {
         p.gpu_usage = usage.map(|u| u.get(&p.key.pid).copied().unwrap_or(0.0));
     }
@@ -280,14 +324,50 @@ mod tests {
         assert_eq!(process_usage(&[]), None);
     }
 
+    fn process(pid: u32) -> crate::Process {
+        use crate::snapshot::{Process, ProcessKey};
+        Process {
+            key: ProcessKey { pid, create_time: 1 }, parent_pid: 0, name: "p".into(), cpu_usage: 0.0, private_working_set: 0,
+            disk_rate: 0.0, gpu_usage: Some(99.0), active_gpus: None, net_rate: None, exited: false,
+            eco_mode: None, services: None, critical: false, counters: Default::default(), info: None,
+        }
+    }
+
+    #[test]
+    fn active_gpus_follow_hardware_order_and_current_engine_activity() {
+        let gpus = [2, 1].map(|id| Gpu {
+            id: format!("gpu:luid_0x0_0x{id}:0"), name: "同型号".into(), ..Default::default()
+        });
+        let mut procs = [process(7), process(8), process(9)];
+        let input = rows(&[
+            ("pid_7_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 2.0),
+            ("pid_7_luid_0x0_0x2_phys_0_eng_1_engtype_Copy", 0.001),
+            ("pid_7_luid_0x0_0x1_phys_0_eng_1_engtype_Copy", 8.0),
+            ("pid_8_luid_0x0_0x2_phys_0_eng_0_engtype_3D", 0.0),
+            ("pid_8_luid_0x0_0x3_phys_0_eng_0_engtype_3D", 1.0),
+            ("pid_9_luid_0x0_0x1_phys_1_eng_0_engtype_3D", 3.0),
+        ]);
+        let card = |index| ActiveGpu { index, name: "同型号".into() };
+        apply_active_gpus(&mut procs, &gpus, &input);
+        assert_eq!(procs[0].active_gpus, Some(vec![card(0), card(1)]));
+        assert_eq!(procs[1].active_gpus, Some(vec![]));
+        assert_eq!(procs[2].active_gpus, Some(vec![]));
+        assert_eq!(procs[0].gpu_usage, Some(99.0));
+        for (i, expected) in [(0, 1), (1, 0)] {
+            apply_active_gpus(&mut procs, &gpus, &input[i..=i]);
+            assert_eq!(procs[0].active_gpus, Some(vec![card(expected)]));
+        }
+        apply_active_gpus(&mut procs, &gpus, &input[3..4]);
+        assert_eq!(procs[0].active_gpus, Some(vec![]));
+        for invalid in [&input[4..], &input[..0]] {
+            apply_active_gpus(&mut procs, &gpus, invalid);
+            assert!(procs.iter().all(|p| p.active_gpus.is_none()));
+        }
+    }
+
     #[test]
     fn apply_marks_missing_as_zero_and_unavailable_as_none() {
-        use crate::snapshot::{Process, ProcessKey};
-        let mk = |pid| Process {
-            key: ProcessKey { pid, create_time: 1 }, parent_pid: 0, name: "p".into(), cpu_usage: 0.0, private_working_set: 0,
-            disk_rate: 0.0, gpu_usage: Some(99.0), net_rate: None, exited: false, eco_mode: None, services: None, critical: false, counters: Default::default(), info: None,
-        };
-        let mut procs = vec![mk(7), mk(8)];
+        let mut procs = vec![process(7), process(8)];
         let usage: ProcessUsage = [(7, 42.0)].into_iter().collect();
         apply_usage(&mut procs, Some(&usage));
         assert_eq!((procs[0].gpu_usage, procs[1].gpu_usage), (Some(42.0), Some(0.0)));

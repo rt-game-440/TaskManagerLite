@@ -53,6 +53,8 @@ pub enum DetailColumn {
     Company,
     /// 进程在所有 GPU 引擎上的最大利用率；只有显示这一列时才做进程级聚合。
     Gpu,
+    /// 当前有引擎负载的显卡。
+    ActiveGpus,
     /// 进程是否处于效率模式（EcoQoS，#68）；只有显示这一列时才按行读取，系统不支持时不提供这一列。
     EcoMode,
     /// 进程承载的服务（#85）；只有显示这一列时采样器才（节流地）枚举服务。
@@ -64,7 +66,7 @@ pub enum DetailColumn {
 }
 
 impl DetailColumn {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Status,
         Self::User,
         Self::Session,
@@ -83,6 +85,7 @@ impl DetailColumn {
         Self::Description,
         Self::Company,
         Self::Gpu,
+        Self::ActiveGpus,
         Self::EcoMode,
         Self::Services,
         Self::Network,
@@ -110,6 +113,7 @@ impl DetailColumn {
             Self::Description => "description",
             Self::Company => "company",
             Self::Gpu => "gpu",
+            Self::ActiveGpus => "active_gpus",
             Self::EcoMode => "eco_mode",
             Self::Services => "services",
             Self::Network => "network",
@@ -442,6 +446,7 @@ pub(crate) fn compare(a: &Process, b: &Process, col: DetailColumn) -> Ordering {
             get(a).cmp(&get(b))
         }
         DetailColumn::Elevated => field(|i| i.elevated.map(u8::from)),
+        DetailColumn::ActiveGpus => a.active_gpus.cmp(&b.active_gpus),
         // 没有读数（None）排在最小一端，0% 比没有读数大。
         DetailColumn::Gpu => match (a.gpu_usage, b.gpu_usage) {
             (Some(x), Some(y)) => x.total_cmp(&y),
@@ -514,6 +519,7 @@ mod tests {
             private_working_set: 0,
             disk_rate: 0.0,
             gpu_usage: None,
+            active_gpus: None,
             net_rate: None,
             exited: false,
             eco_mode: None,

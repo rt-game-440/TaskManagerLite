@@ -114,6 +114,7 @@ pub struct Sampler {
     critical: HashMap<ProcessKey, bool>,
     track_apps: bool,
     track_gpu_processes: bool,
+    track_active_gpus: bool,
     track_eco_mode: bool,
     track_service_hosts: bool,
     /// 最近一次服务枚举的时间与结果（#85）；只在 `track_service_hosts` 开启时使用，隔 `SERVICE_HOSTS_TTL` 刷新一次。
@@ -137,6 +138,11 @@ impl Sampler {
     /// 仅在进程列表显示了 GPU 列时开启；关闭时不做聚合，进程的 `gpu_usage` 恒为 `None`。
     pub fn track_gpu_processes(&mut self, on: bool) {
         self.track_gpu_processes = on;
+    }
+
+    /// 仅在“正使用的 GPU”列可见时记录各进程的活跃显卡，与百分比列独立。
+    pub fn track_active_gpus(&mut self, on: bool) {
+        self.track_active_gpus = on;
     }
 
     /// 开启后每次完整采样都按进程读取效率模式状态（填入 `Process::eco_mode`，#68）。
@@ -194,7 +200,7 @@ impl Sampler {
             probe.sample();
         }
         if let GpuCounter::Ready(probe) = &mut self.gpu {
-            probe.sample(false);
+            probe.sample(&mut [], false, false);
         }
         self.performance_ready_at = Some(Instant::now() + PERFORMANCE_WARMUP);
     }
@@ -305,14 +311,12 @@ impl Sampler {
             .map(|p| p.sample())
             .unwrap_or_default();
         // 进程级 GPU 占用只在需要且有新进程快照时从同一份 PDH 读数里聚合，不新增采集源。
-        let per_process_gpu = full && self.track_gpu_processes;
-        let (gpus, process_gpu) = match &mut self.gpu {
-            GpuCounter::Ready(probe) if ready => probe.sample(per_process_gpu),
-            _ => Default::default(),
+        let gpus = match &mut self.gpu {
+            GpuCounter::Ready(probe) if ready => probe.sample(
+                &mut snapshot.processes, self.track_gpu_processes, self.track_active_gpus,
+            ),
+            _ => Vec::new(),
         };
-        if per_process_gpu {
-            crate::gpu::apply_usage(&mut snapshot.processes, process_gpu.as_ref());
-        }
         if full && self.track_eco_mode {
             crate::procctl::apply_eco_modes(&mut snapshot.processes);
         }

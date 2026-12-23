@@ -20,6 +20,8 @@ export struct ProcRow {
     icon: image,
     // 显示中的“详细信息”列的单元格文字，与 Columns.extra 一一对应。
     extra: [string],
+    // 多卡时悬停逐行展示，单元格和导出仍使用单行文字。
+    active-gpus-tip: string,
 }
 
 // 进程列表各数值列的有效宽度。
@@ -36,6 +38,7 @@ export struct DetailHeader {
     width: length,
     // 数值列右对齐，文字列左对齐。
     right: bool,
+    active-gpus: bool,
     // 排序编号：100 + 该列在全部可选列中的序号。
     sort: int,
     // 表头上行显示哪项整机占用（#96）：0 无、1 GPU、2 网络。

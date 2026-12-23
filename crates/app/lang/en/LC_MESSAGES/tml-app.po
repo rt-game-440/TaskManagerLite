@@ -32,7 +32,7 @@ msgstr "5 min"
 msgid "60 秒"
 msgstr "60 s"
 
-#: ui/process-page.slint:16
+#: ui/process-page.slint:17
 msgid "CPU"
 msgstr "CPU"
 
@@ -52,7 +52,7 @@ msgstr "CPU time"
 msgid "ETW 会话未能启动，暂用系统 I/O 计数"
 msgstr "The ETW session could not start; using system I/O counters for now"
 
-#: ui/process-page.slint:15
+#: ui/process-page.slint:16
 msgid "PID"
 msgstr "PID"
 
@@ -120,11 +120,11 @@ msgstr "Task Manager Lite"
 msgid "优先级"
 msgstr "Priority"
 
-#: ui/process-page.slint:441
+#: ui/process-page.slint:446
 msgid "低"
 msgstr "Low"
 
-#: ui/process-page.slint:431
+#: ui/process-page.slint:436
 msgid "低于正常"
 msgstr "Below normal"
 
@@ -160,11 +160,11 @@ msgstr "Company"
 msgid "共享显存"
 msgstr "Shared GPU memory"
 
-#: ui/process-page.slint:668
+#: ui/process-page.slint:673
 msgid "关键"
 msgstr "Critical"
 
-#: ui/process-page.slint:326
+#: ui/process-page.slint:331
 msgid "关键进程"
 msgstr "Critical process"
 
@@ -188,7 +188,7 @@ msgstr "Minimize to tray on close"
 msgid "其中包含关键进程，结束后系统可能崩溃或注销。"
 msgstr "This includes critical processes; ending them may crash the system or sign you out."
 
-#: ui/process-page.slint:17
+#: ui/process-page.slint:18
 msgid "内存"
 msgstr "Memory"
 
@@ -244,7 +244,7 @@ msgstr "Handles"
 msgid "句柄值"
 msgstr "Handle"
 
-#: ui/process-details-window.slint:121 ui/process-details-window.slint:186 ui/process-page.slint:14
+#: ui/process-details-window.slint:121 ui/process-details-window.slint:186 ui/process-page.slint:15
 msgid "名称"
 msgstr "Name"
 
@@ -276,7 +276,7 @@ msgstr "Press while in the search box."
 msgid "在浏览器中打开 GitHub Releases 页面，查看各版本的更新说明并下载安装包。"
 msgstr "Open the GitHub Releases page in your browser to read release notes and download installers."
 
-#: ui/process-page.slint:558
+#: ui/process-page.slint:563
 msgid "在线搜索进程名"
 msgstr "Search online for process name"
 
@@ -284,15 +284,15 @@ msgstr "Search online for process name"
 msgid "基址"
 msgstr "Base address"
 
-#: ui/process-page.slint:540
+#: ui/process-page.slint:545
 msgid "复制命令行"
 msgstr "Copy command line"
 
-#: ui/process-page.slint:568 ui/settings-page.slint:462
+#: ui/process-page.slint:573 ui/settings-page.slint:462
 msgid "复制所选行"
 msgstr "Copy selected rows"
 
-#: ui/process-page.slint:532
+#: ui/process-page.slint:537
 msgid "复制路径"
 msgstr "Copy path"
 
@@ -308,7 +308,7 @@ msgstr "Size"
 msgid "完整窗口始终显示在其他窗口之上。迷你窗口的置顶在它的右键菜单里单独设置。"
 msgstr "The full window stays on top of other windows. Pinning for the mini window is set separately in its context menu."
 
-#: ui/process-page.slint:498
+#: ui/process-page.slint:503
 msgid "完整转储…"
 msgstr "Full dump…"
 
@@ -316,11 +316,11 @@ msgstr "Full dump…"
 msgid "定位进程"
 msgstr "Show process"
 
-#: ui/process-page.slint:391
+#: ui/process-page.slint:396
 msgid "实时"
 msgstr "Realtime"
 
-#: ui/process-page.slint:575 ui/process-page.slint:916
+#: ui/process-page.slint:580 ui/process-page.slint:922
 msgid "导出为 CSV…"
 msgstr "Export as CSV…"
 
@@ -376,7 +376,7 @@ msgstr "{0} and its {1} descendant processes will be ended. Unsaved data will be
 msgid "展开侧边栏"
 msgstr "Expand sidebar"
 
-#: ui/process-page.slint:548
+#: ui/process-page.slint:553
 msgid "属性"
 msgstr "Properties"
 
@@ -408,7 +408,7 @@ msgstr "Copied the path of {0}"
 msgid "已导出到 {0}"
 msgstr "Exported to {0}"
 
-#: ui/process-page.slint:327
+#: ui/process-page.slint:332
 msgid "已提权"
 msgstr "Elevated"
 
@@ -436,7 +436,7 @@ msgstr "Affinity set: {0}"
 msgid "已设置优先级：{0}"
 msgstr "Priority set: {0}"
 
-#: ui/process-page.slint:325 ui/process-page.slint:668
+#: ui/process-page.slint:330 ui/process-page.slint:673
 msgid "已退出"
 msgstr "Exited"
 
@@ -480,7 +480,7 @@ msgstr "Current version {}. Looks up the latest stable release on GitHub. Connec
 msgid "性能"
 msgstr "Performance"
 
-#: ui/process-page.slint:907
+#: ui/process-page.slint:913
 msgid "恢复默认列"
 msgstr "Restore default columns"
 
@@ -500,7 +500,7 @@ msgstr "Opens the Run new task dialog. You can also click Run new task in the si
 msgid "打开所在文件夹"
 msgstr "Open containing folder"
 
-#: ui/process-page.slint:524
+#: ui/process-page.slint:529
 msgid "打开文件位置"
 msgstr "Open file location"
 
@@ -508,7 +508,7 @@ msgstr "Open file location"
 msgid "找不到设置文件"
 msgstr "Settings file not found"
 
-#: ui/process-page.slint:329
+#: ui/process-page.slint:334
 msgid "承载服务"
 msgstr "Hosts services"
 
@@ -604,7 +604,7 @@ msgstr "Overall utilization"
 msgid "新出现的进程行显示为绿色，刚退出的进程行显示为红色并保留约 1.5 秒后消失。关闭后列表行为与以前相同。"
 msgstr "Newly started processes are shown in green; processes that just exited are shown in red and disappear after about 1.5 seconds. When off, the list behaves as before."
 
-#: ui/process-page.slint:324
+#: ui/process-page.slint:329
 msgid "新启动"
 msgstr "Newly started"
 
@@ -640,7 +640,7 @@ msgstr "Updates"
 msgid "替换系统任务管理器"
 msgstr "Replace the system Task Manager"
 
-#: ui/process-page.slint:490
+#: ui/process-page.slint:495
 msgid "最小转储…"
 msgstr "Mini dump…"
 
@@ -716,7 +716,7 @@ msgstr "Waiting for administrator approval…"
 msgid "正在自动重试。临时使用默认设置时，不保存更改和运行历史。"
 msgstr "Retrying automatically. If you use the defaults for now, changes and Run history won’t be saved."
 
-#: ui/process-page.slint:421
+#: ui/process-page.slint:426
 msgid "正常"
 msgstr "Normal"
 
@@ -728,7 +728,7 @@ msgstr "No matching startup apps"
 msgid "没有匹配的服务"
 msgstr "No matching services"
 
-#: ui/process-page.slint:1100
+#: ui/process-page.slint:1106
 msgid "没有匹配的进程"
 msgstr "No matching processes"
 
@@ -784,11 +784,11 @@ msgstr "Start minimized after signing in to Windows."
 msgid "确定"
 msgstr "OK"
 
-#: ui/process-page.slint:18
+#: ui/process-page.slint:19
 msgid "磁盘"
 msgstr "Disk"
 
-#: ui/process-page.slint:18
+#: ui/process-page.slint:19
 msgid "磁盘 ≈"
 msgstr "Disk ≈"
 
@@ -832,7 +832,7 @@ msgstr "Type"
 msgid "精确统计进程磁盘读写"
 msgstr "Accurate per-process disk I/O"
 
-#: ui/process-page.slint:328
+#: ui/process-page.slint:333
 msgid "系统账户"
 msgstr "System account"
 
@@ -860,11 +860,11 @@ msgstr "End"
 msgid "结束关键进程？"
 msgstr "End critical process?"
 
-#: ui/app.slint:804 ui/process-page.slint:370
+#: ui/app.slint:804 ui/process-page.slint:375
 msgid "结束进程"
 msgstr "End process"
 
-#: ui/process-page.slint:378
+#: ui/process-page.slint:383
 msgid "结束进程树"
 msgstr "End process tree"
 
@@ -912,11 +912,11 @@ msgstr "Settings"
 msgid "设置亲和性"
 msgstr "Set affinity"
 
-#: ui/process-page.slint:452
+#: ui/process-page.slint:457
 msgid "设置亲和性…"
 msgstr "Set affinity…"
 
-#: ui/process-page.slint:388
+#: ui/process-page.slint:393
 msgid "设置优先级"
 msgstr "Set priority"
 
@@ -936,7 +936,7 @@ msgstr "Settings file in use"
 msgid "访问掩码"
 msgstr "Access mask"
 
-#: ui/process-page.slint:507
+#: ui/process-page.slint:512
 msgid "详细信息…"
 msgstr "Details…"
 
@@ -968,7 +968,7 @@ msgstr "Path"
 msgid "转储已创建"
 msgstr "Dump created"
 
-#: ui/process-page.slint:514
+#: ui/process-page.slint:519
 msgid "转到服务"
 msgstr "Go to service(s)"
 
@@ -1064,11 +1064,11 @@ msgstr "Error code {0}"
 msgid "键盘快捷键"
 msgstr "Keyboard shortcuts"
 
-#: ui/process-page.slint:401
+#: ui/process-page.slint:406
 msgid "高"
 msgstr "High"
 
-#: ui/process-page.slint:411
+#: ui/process-page.slint:416
 msgid "高于正常"
 msgstr "Above normal"
 

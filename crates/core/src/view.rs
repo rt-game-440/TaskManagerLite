@@ -73,7 +73,7 @@ pub struct GroupHeader {
 }
 
 /// 应用行显示的合计：该进程加上它在进程树中的全部后代（与原生任务管理器一致）。
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Totals {
     /// 占整机的百分比，合计后不超过 100。
     pub cpu_usage: f32,
@@ -82,6 +82,8 @@ pub struct Totals {
     pub disk_rate: f64,
     /// GPU 占用合计，同 CPU 口径合计后不超过 100；自身和全部后代都没有读数时为 `None`。
     pub gpu_usage: Option<f32>,
+    /// 应用自身与所属子进程的活跃显卡并集。
+    pub active_gpus: Option<Vec<crate::ActiveGpu>>,
     /// 网络速率合计；自身和全部后代都没有读数时为 `None`。
     pub net_rate: Option<f64>,
 }
@@ -306,6 +308,9 @@ pub fn build_group_view(snapshot: &ProcessSnapshot, apps: &HashSet<u32>, opts: &
                 (None, None) => None,
                 (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
             };
+            if let Some(cards) = &procs[c].active_gpus {
+                sum.active_gpus.get_or_insert_with(Vec::new).extend_from_slice(cards);
+            }
             sum.gpu_usage = match (sum.gpu_usage, procs[c].gpu_usage) {
                 (None, None) => None,
                 (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
@@ -314,6 +319,10 @@ pub fn build_group_view(snapshot: &ProcessSnapshot, apps: &HashSet<u32>, opts: &
         }
         sum.cpu_usage = sum.cpu_usage.min(100.0);
         sum.gpu_usage = sum.gpu_usage.map(|v| v.min(100.0));
+        if let Some(cards) = &mut sum.active_gpus {
+            cards.sort_unstable_by_key(|g| g.index);
+            cards.dedup_by_key(|g| g.index);
+        }
         totals[r] = Some(sum);
     }
     roots.retain(|&i| keep[i]);
@@ -341,11 +350,12 @@ pub fn build_group_view(snapshot: &ProcessSnapshot, apps: &HashSet<u32>, opts: &
     let mut stack: Vec<(usize, u32)> = roots.into_iter().rev().map(|i| (i, 0)).collect();
     while let Some((i, depth)) = stack.pop() {
         let expanded = searching || opts.expanded.contains(&procs[i].key);
-        let totals = totals[i].as_ref().map(|t| Totals {
+        let totals = totals[i].take().map(|t| Totals {
             cpu_usage: t.cpu_usage,
             private_working_set: t.private_working_set,
             disk_rate: t.disk_rate,
             gpu_usage: t.gpu_usage,
+            active_gpus: t.active_gpus,
             net_rate: t.net_rate,
         });
         out.push(ViewRow { index: i, depth, has_children: !children[i].is_empty(), expanded, header: None, totals });
@@ -417,6 +427,7 @@ mod tests {
             private_working_set: 0,
             disk_rate: 0.0,
             gpu_usage: None,
+            active_gpus: None,
             net_rate: None,
             exited: false,
             eco_mode: None,
@@ -594,22 +605,22 @@ mod tests {
         // 应用行：自身 + 全部后代；子进程行与后台行没有合计。
         assert_eq!(
             rows[1].totals,
-            Some(Totals { cpu_usage: 9.0, private_working_set: 700, disk_rate: 7.0, gpu_usage: None, net_rate: None })
+            Some(Totals { cpu_usage: 9.0, private_working_set: 700, disk_rate: 7.0, gpu_usage: None, active_gpus: None, net_rate: None })
         );
         assert!(rows[2].totals.is_none() && rows[3].totals.is_none());
         assert!(rows.last().unwrap().totals.is_none());
         // 折叠时合计不变（后代虽然不显示，仍计入）。
         let collapsed = ViewOptions { mode: ViewMode::Group, ..Default::default() };
         let rows = build_group_view(&s, &apps(&[1]), &collapsed);
-        assert_eq!(rows[1].totals.unwrap().private_working_set, 700);
+        assert_eq!(rows[1].totals.as_ref().unwrap().private_working_set, 700);
         // 搜索过滤掉的后代也计入合计。
         let filtered = ViewOptions { filter: "grandkid".into(), ..group_opts(&s) };
         let rows = build_group_view(&s, &apps(&[1]), &filtered);
-        assert_eq!(rows[1].totals.unwrap().private_working_set, 700);
+        assert_eq!(rows[1].totals.as_ref().unwrap().private_working_set, 700);
         // CPU 合计不超过 100%。
         s.processes[0].cpu_usage = 80.0;
         s.processes[1].cpu_usage = 60.0;
-        assert_eq!(build_group_view(&s, &apps(&[1]), &group_opts(&s))[1].totals.unwrap().cpu_usage, 100.0);
+        assert_eq!(build_group_view(&s, &apps(&[1]), &group_opts(&s))[1].totals.as_ref().unwrap().cpu_usage, 100.0);
     }
 
     #[test]
@@ -621,21 +632,52 @@ mod tests {
             p(4, 0, 1, "bg", 9.0),
         ]);
         // 没有读数（未显示 GPU 列或计数器不可用）：合计也没有读数。
-        assert_eq!(build_group_view(&s, &apps(&[1]), &group_opts(&s))[1].totals.unwrap().gpu_usage, None);
+        assert_eq!(build_group_view(&s, &apps(&[1]), &group_opts(&s))[1].totals.as_ref().unwrap().gpu_usage, None);
         // 自身 + 全部后代相加；部分后代没有读数按 0 计。
         for (i, gpu) in [(0, Some(10.0)), (1, Some(20.0)), (2, None), (3, Some(50.0))] {
             s.processes[i].gpu_usage = gpu;
         }
         let rows = build_group_view(&s, &apps(&[1]), &group_opts(&s));
-        assert_eq!(rows[1].totals.unwrap().gpu_usage, Some(30.0));
+        assert_eq!(rows[1].totals.as_ref().unwrap().gpu_usage, Some(30.0));
         assert!(rows[2].totals.is_none(), "子进程行显示各自的值");
         // 只有后代有读数。
         s.processes[0].gpu_usage = None;
-        assert_eq!(build_group_view(&s, &apps(&[1]), &group_opts(&s))[1].totals.unwrap().gpu_usage, Some(20.0));
+        assert_eq!(build_group_view(&s, &apps(&[1]), &group_opts(&s))[1].totals.as_ref().unwrap().gpu_usage, Some(20.0));
         // 与 CPU 一致：合计不超过 100%。
         s.processes[0].gpu_usage = Some(80.0);
         s.processes[1].gpu_usage = Some(60.0);
-        assert_eq!(build_group_view(&s, &apps(&[1]), &group_opts(&s))[1].totals.unwrap().gpu_usage, Some(100.0));
+        assert_eq!(build_group_view(&s, &apps(&[1]), &group_opts(&s))[1].totals.as_ref().unwrap().gpu_usage, Some(100.0));
+    }
+
+    #[test]
+    fn active_gpus_sort_by_number_and_group_only_owned_descendants() {
+        let card = |index| crate::ActiveGpu { index, name: "显卡".into() };
+        let mut s = snap(vec![p(1, 0, 1, "app", 0.0), p(2, 1, 2, "child", 0.0),
+            p(3, 2, 3, "grand", 0.0), p(4, 1, 4, "other", 0.0)]);
+        for (p, n) in s.processes.iter_mut().zip([10, 0, 10, 2]) {
+            p.active_gpus = Some(vec![card(n)]);
+        }
+        let mut opts = ViewOptions { sort_key: SortKey::Detail(DetailColumn::ActiveGpus), descending: false, ..Default::default() };
+        let indices = |view: &[ViewRow]| view.iter().filter_map(ViewRow::process).collect::<Vec<_>>();
+        assert_eq!(indices(&build_view(&s, &opts)), [1, 3, 0, 2]);
+        opts.mode = ViewMode::Tree;
+        let tree = build_view(&s, &opts);
+        assert_eq!(indices(&tree), [0, 1, 2, 3]);
+        assert!(tree.iter().all(|r| r.totals.is_none()));
+        opts.mode = ViewMode::Group;
+        let grouped = |opts: &ViewOptions| build_group_view(&s, &apps(&[1, 4]), opts);
+        let collapsed = grouped(&opts);
+        assert_eq!(indices(&collapsed), [0, 3]);
+        let totals = collapsed[1].totals.as_ref().unwrap();
+        assert_eq!(totals.active_gpus, Some(vec![card(0), card(10)]));
+        opts.expanded.insert(s.processes[0].key);
+        opts.expanded.insert(s.processes[1].key);
+        let expanded = grouped(&opts);
+        assert_eq!(indices(&expanded), [0, 1, 2, 3]);
+        assert_eq!(expanded[1].totals.as_ref(), Some(totals));
+        assert!(expanded[2].totals.is_none());
+        opts.descending = true;
+        assert_eq!(indices(&grouped(&opts)), [3, 0, 1, 2]);
     }
 
     #[test]

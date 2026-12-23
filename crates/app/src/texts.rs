@@ -833,6 +833,13 @@ pub fn perf_unit(m: PerfMetric) -> &'static str {
     }
 }
 
+/// 显卡按性能页编号排列，空列表表示空闲。
+pub fn active_gpus(cards: Option<&[tml_core::ActiveGpu]>, multiline: bool) -> String {
+    let Some(cards) = cards else { return "—".into() };
+    let separator = if multiline { "\n" } else { tr("、") };
+    cards.iter().map(|g| format!("GPU {} · {}", g.index, g.name)).collect::<Vec<_>>().join(separator)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

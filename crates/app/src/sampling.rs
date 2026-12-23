@@ -24,6 +24,8 @@ pub enum Command {
     AccurateDisk(bool),
     /// 是否按 PID 聚合进程级 GPU 占用（仅进程列表显示了 GPU 列时需要）。
     Gpu(bool),
+    /// 是否记录进程当前有负载的显卡。
+    ActiveGpus(bool),
     /// 是否按进程读取效率模式状态（仅进程列表显示了“效率模式”列时需要，#68）。
     Eco(bool),
     /// 是否（节流地）枚举服务并按 PID 填入进程（仅进程列表显示了“服务”列时需要，#85）。
@@ -112,6 +114,7 @@ pub fn spawn(
 ) -> SamplerHandle {
     let track_apps = settings.view == tml_core::ViewMode::Group;
     let track_gpu = details::needs_gpu(&settings.details);
+    let track_active_gpus = details::needs_active_gpus(&settings.details);
     let track_eco = details::needs_eco(&settings.details);
     let track_services = details::needs_services(&settings.details) || settings.row_marks;
     let accurate_disk = settings.accurate_disk_io;
@@ -129,6 +132,7 @@ pub fn spawn(
             let mut sampler = Sampler::default();
             sampler.track_apps(track_apps);
             sampler.track_gpu_processes(track_gpu);
+            sampler.track_active_gpus(track_active_gpus);
             sampler.track_eco_mode(track_eco);
             sampler.track_service_hosts(track_services);
             sampler.set_accurate_disk(accurate_disk);
@@ -166,6 +170,10 @@ pub fn spawn(
                     Command::Gpu(on) => {
                         sampler.track_gpu_processes(on);
                         // 刚显示 GPU 列时立即补采一次（暂停时也一样），不必等下一个采样间隔。
+                        forced = on;
+                    }
+                    Command::ActiveGpus(on) => {
+                        sampler.track_active_gpus(on);
                         forced = on;
                     }
                     Command::Eco(on) => {

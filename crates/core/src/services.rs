@@ -921,6 +921,7 @@ mod tests {
             private_working_set: 0,
             disk_rate: 0.0,
             gpu_usage: None,
+            active_gpus: None,
             net_rate: None,
             exited: false,
             eco_mode: None,

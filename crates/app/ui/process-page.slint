@@ -1,5 +1,6 @@
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme, Chevron } from "theme.slint";
+import { TipBox } from "controls.slint";
 import { ColumnLayout, DetailChoice, DetailHeader, ProcRow } from "types.slint";
 
 // 列宽：名称列伸缩，其余由用户拖动调整（启动时由设置恢复，默认值与 settings.rs 保持一致）。
@@ -286,8 +287,12 @@ component ValueCell inherits Rectangle {
 component TextCell inherits Rectangle {
     in property <string> text;
     in property <bool> right;
+    in property <string> tip;
 
-    Text {
+    if root.tip != "" && label.preferred-width > label.width: Tooltip {
+        TipBox { text: root.tip; }
+    }
+    label := Text {
         // 右对齐时与数值列一致；左对齐时与表头文字对齐（行整体比表头右移 10px，见 ProcessPage 的 header-padding）。
         x: root.right ? 10px : 0px;
         width: parent.width - (root.right ? 28px : 10px);
@@ -702,6 +707,7 @@ component ProcRowView inherits Rectangle {
             width: Columns.extra-width(i, Columns.extra[i].width);
             text: t;
             right: Columns.extra[i].right;
+            tip: !Columns.extra[i].active-gpus ? "" : root.data.active-gpus-tip != "" ? root.data.active-gpus-tip : t;
         }
 
         // 与表头一致：列宽总和小于表格宽度时右侧留空。

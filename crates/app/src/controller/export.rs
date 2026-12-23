@@ -121,7 +121,7 @@ pub fn process_table(
             continue;
         }
         let p = &snapshot.processes[r.index];
-        let (cpu, memory, disk, gpu, net) = row_values(p, r);
+        let (cpu, memory, disk) = row_values(p, r);
         let mut cells = Vec::with_capacity(header.len());
         if mode == ViewMode::Group {
             cells.push(group.map_or("", texts::group_name).to_owned());
@@ -134,7 +134,7 @@ pub fn process_table(
             cells.push(p.key.pid.to_string());
         }
         cells.extend(basic_texts(cpu, memory, disk));
-        cells.extend(details.iter().map(|d| details::cell(p, d.column, gpu, net)));
+        cells.extend(details.iter().map(|d| details::cell(p, d.column, r.totals.as_ref())));
         rows.push((p.key, cells));
     }
     ProcessTable { header, rows }
@@ -527,6 +527,7 @@ mod tests {
             private_working_set: u64::from(pid) * 1024 * 1024,
             disk_rate: 0.0,
             gpu_usage: None,
+            active_gpus: None,
             net_rate: None,
             exited: false,
             eco_mode: None,
@@ -593,6 +594,28 @@ mod tests {
     }
 
     #[test]
+    fn active_gpus_in_group_csv_and_copied_rows() {
+        let mut snap = snapshot();
+        let card = |index| tml_core::ActiveGpu { index, name: "同型号".into() };
+        snap.processes[1].active_gpus = Some(vec![card(1)]);
+        snap.processes[2].active_gpus = Some(vec![card(0), card(1)]);
+        snap.processes[3].active_gpus = Some(vec![]);
+        let mode = ViewMode::Group;
+        let apps = HashSet::from([10]);
+        let view = export_view(&snap, Some(&apps), &opts(mode)).unwrap();
+        let d = shown(&[DetailColumn::ActiveGpus]);
+        let table = process_table(&snap, &view, mode, &d, &titles());
+        assert_eq!(table.header.last().unwrap(), "正使用的 GPU");
+        let cells = |pid| &table.rows.iter().find(|(k, _)| k.pid == pid).unwrap().1;
+        let all = "GPU 0 · 同型号、GPU 1 · 同型号";
+        assert_eq!(cells(10).last().unwrap(), all);
+        assert_eq!(cells(11).last().unwrap(), all);
+        assert_eq!(cells(12).last().unwrap(), "");
+        assert_eq!(cells(20).last().unwrap(), "—");
+        assert!(tml_core::csv::tab_line(cells(10)).ends_with(all));
+    }
+
+    #[test]
     fn services_column_is_exported_with_the_same_text_as_the_list() {
         let mut snap = snapshot();
         let names: Vec<String> = (1..=8).map(|i| format!("Svc{i}")).collect();
@@ -603,7 +626,7 @@ mod tests {
         let t = process_table(&snap, &view, ViewMode::Flat, &d, &titles());
         assert_eq!(t.header[5], "服务");
         let by_pid = |pid: &str| t.rows.iter().find(|(_, c)| c[1] == pid).unwrap().1[5].clone();
-        assert_eq!(by_pid("10"), details::cell(&snap.processes[1], DetailColumn::Services, None, None));
+        assert_eq!(by_pid("10"), details::cell(&snap.processes[1], DetailColumn::Services, None));
         assert_eq!(by_pid("10"), "Svc1、Svc2、Svc3、Svc4、Svc5、Svc6…（共 8 个）");
         assert_eq!(by_pid("11"), "Dhcp、Dnscache");
         assert_eq!(by_pid("1"), "");

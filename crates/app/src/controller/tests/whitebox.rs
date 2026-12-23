@@ -127,6 +127,96 @@ fn column_and_view_indices_round_trip_through_settings() {
 }
 
 #[test]
+fn active_gpus_column_is_independent_and_restores_width_and_sort() {
+    use tml_core::DetailColumn::{ActiveGpus, Gpu};
+    let (ui, c, commands) = fixture();
+    let cols = ui.global::<Columns>();
+    let choices = cols.get_choices();
+    let i = choices.iter().position(|item| item.title == "正使用的 GPU").unwrap();
+    assert_eq!(choices.row_data(i - 1).unwrap().title, "GPU");
+    assert!(!choices.row_data(i).unwrap().shown);
+    cols.invoke_toggle_detail(i as i32);
+    assert!(matches!(commands.try_recv(), Ok(Command::ActiveGpus(true))));
+    assert_eq!(cols.get_extra().row_data(0).unwrap().width, 300.0);
+    assert_eq!(cols.get_gpu_index(), -1);
+    cols.invoke_resize_detail(0, 382.0);
+    ui.invoke_sort_by(sort_index(SortKey::Detail(ActiveGpus)));
+    assert!(ui.get_sort_descending(), "首次点击优先显示有负载的进程");
+    let state = c.state.borrow();
+    let mut saved = Settings::default();
+    saved.details = state.details.clone();
+    saved.sort_key = state.opts.sort_key;
+    drop(state);
+    let (loaded, ok) = Settings::parse(&saved.to_json());
+    assert!(ok && crate::details::needs_active_gpus(&loaded.details));
+    assert!(!crate::details::needs_gpu(&loaded.details));
+    assert_eq!(loaded.details[0].width, 382.0);
+    assert_eq!(loaded.sort_key, SortKey::Detail(ActiveGpus));
+    cols.invoke_toggle_detail(i as i32 - 1);
+    assert!(matches!(commands.try_recv(), Ok(Command::Gpu(true))));
+    cols.invoke_toggle_detail(i as i32 - 1);
+    assert!(matches!(commands.try_recv(), Ok(Command::Gpu(false))));
+    cols.invoke_toggle_detail(i as i32);
+    assert!(matches!(commands.try_recv(), Ok(Command::ActiveGpus(false))));
+    assert_eq!(sort_key(ui.get_sort_key()), SortKey::Cpu);
+    assert!(commands.try_recv().is_err());
+    cols.invoke_toggle_detail(i as i32);
+    cols.invoke_reset_details();
+    assert_eq!(c.state.borrow().details, crate::details::default_shown());
+    assert_eq!(c.state.borrow().details[0].column, Gpu);
+}
+
+#[test]
+fn active_gpus_long_cell_hover() {
+    use slint::platform::{WindowEvent, update_timers_and_animations};
+    let (ui, c, _) = fixture();
+    let shot = std::env::var_os("TML_GPU_TIP_SHOT");
+    let english = shot.is_some() && std::env::var("TML_LANG").as_deref() == Ok("en");
+    if english {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+    }
+    ui.invoke_set_dark(!english);
+    let window = ui.window();
+    window.set_size(slint::LogicalSize::new(1080.0, 520.0));
+    let cols = ui.global::<Columns>();
+    let index = tml_core::DetailColumn::ALL.iter().position(|&col| col == tml_core::DetailColumn::ActiveGpus).unwrap();
+    cols.invoke_toggle_detail(index as i32 - 1);
+    cols.invoke_toggle_detail(index as i32);
+    let mut app = p(10, 0, "Studio.exe");
+    app.gpu_usage = Some(21.0);
+    app.active_gpus = Some(vec![
+        tml_core::ActiveGpu { index: 0, name: "Intel(R) Iris(R) Xe Graphics".into() },
+        tml_core::ActiveGpu { index: 1, name: "NVIDIA GeForce RTX 4070".into() },
+        tml_core::ActiveGpu { index: 2, name: "NVIDIA GeForce RTX 4070".into() },
+    ]);
+    let mut render = p(11, 0, "Render.exe");
+    render.gpu_usage = Some(8.5);
+    render.active_gpus = Some(vec![app.active_gpus.as_ref().unwrap()[1].clone()]);
+    let mut idle = p(12, 0, "Editor.exe");
+    idle.gpu_usage = Some(0.0);
+    idle.active_gpus = Some(vec![]);
+    c.on_sample(sample(0.0, Some(vec![app, render, idle])));
+    ui.invoke_sort_by(sort_index(SortKey::Pid));
+    assert!(c.rows.row_data(0).unwrap().extra.row_data(1).unwrap().contains("GPU 1 · NVIDIA"));
+    assert_eq!(c.rows.row_data(0).unwrap().active_gpus_tip.lines().count(), 3);
+    window.take_snapshot().unwrap();
+    window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(840.0, 124.0) });
+    update_timers_and_animations();
+    let before = window.take_snapshot().unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    update_timers_and_animations();
+    let frame = window.take_snapshot().unwrap();
+    if let Some(path) = shot {
+        crate::screenshot::write_bmp(std::path::Path::new(&path), &frame).unwrap();
+    }
+    if english {
+        crate::i18n::set_lang(crate::i18n::Lang::Zh);
+    }
+    let changed = before.as_bytes().iter().zip(frame.as_bytes()).filter(|(a, b)| a != b).count();
+    assert!(changed > 1000, "悬停应显示完整显卡信息");
+}
+
+#[test]
 fn optional_columns_only_request_sampling_while_needed() {
     use tml_core::DetailColumn;
     let (ui, _controller, commands) = fixture();
@@ -219,7 +309,7 @@ fn ghost_selection_is_read_only_even_when_paused() {
     let s = c.state.borrow();
     assert_eq!(s.selected, Some(proc.key), "保留复制所需的选择");
     let ghost = &s.snapshot.processes[0];
-    assert_eq!(crate::details::cell(ghost, tml_core::DetailColumn::Status, None, None), "已退出");
+    assert_eq!(crate::details::cell(ghost, tml_core::DetailColumn::Status, None), "已退出");
     assert_eq!(c.rows.row_data(0).unwrap().change, CHANGE_EXITED);
 }
 

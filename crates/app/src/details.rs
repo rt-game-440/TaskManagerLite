@@ -38,6 +38,7 @@ pub fn title(c: DetailColumn) -> &'static str {
         DetailColumn::Description => tr("描述"),
         DetailColumn::Company => tr("公司"),
         DetailColumn::Gpu => "GPU",
+        DetailColumn::ActiveGpus => tr("正使用的 GPU"),
         DetailColumn::EcoMode => tr("效率模式"),
         DetailColumn::Services => tr("服务"),
         DetailColumn::Network => tr("网络"),
@@ -65,7 +66,7 @@ pub fn default_width(c: DetailColumn) -> f32 {
         DetailColumn::StartTime => 156.0,
         DetailColumn::Company => 180.0,
         DetailColumn::Description => 220.0,
-        DetailColumn::Path => 300.0,
+        DetailColumn::Path | DetailColumn::ActiveGpus => 300.0,
         DetailColumn::CommandLine => 360.0,
     }
 }
@@ -86,12 +87,13 @@ pub fn right_aligned(c: DetailColumn) -> bool {
     )
 }
 
-/// 点击列标题时的默认排序方向：数值与时间降序，文字升序。
+/// 数值与时间默认降序，文字默认升序。“正使用的 GPU”首次点击优先显示有负载的进程。
 pub fn default_descending(c: DetailColumn) -> bool {
     right_aligned(c)
         || matches!(
             c,
             DetailColumn::Status | DetailColumn::Priority | DetailColumn::Elevated | DetailColumn::EcoMode
+                | DetailColumn::ActiveGpus
         )
 }
 
@@ -114,9 +116,13 @@ pub fn cpu_time(t: u64) -> String {
     format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
 }
 
+pub fn active_gpus<'a>(p: &'a Process, totals: Option<&'a tml_core::Totals>) -> Option<&'a [tml_core::ActiveGpu]> {
+    totals.map_or(p.active_gpus.as_deref(), |t| t.active_gpus.as_deref())
+}
+
 /// 单元格文字。静态信息尚未读到或读不到时为空。
-/// `gpu`、`net`：GPU 列与网络列要显示的值——分组视图的应用行是自身加后代的合计，其余行就是进程自己的 `gpu_usage` / `net_rate`。
-pub fn cell(p: &Process, c: DetailColumn, gpu: Option<f32>, net: Option<f64>) -> String {
+/// 分组视图的应用行优先使用整组的资源统计。
+pub fn cell(p: &Process, c: DetailColumn, totals: Option<&tml_core::Totals>) -> String {
     let n = &p.counters;
     let info = p.info.as_deref();
     let text =
@@ -156,8 +162,9 @@ pub fn cell(p: &Process, c: DetailColumn, gpu: Option<f32>, net: Option<f64>) ->
         },
         DetailColumn::Description => text(|i| i.description.as_deref()),
         DetailColumn::Company => text(|i| i.company.as_deref()),
-        DetailColumn::Gpu => format::gpu_percent(gpu),
-        DetailColumn::Network => format::net_rate(net),
+        DetailColumn::Gpu => format::gpu_percent(totals.map_or(p.gpu_usage, |t| t.gpu_usage)),
+        DetailColumn::ActiveGpus => crate::texts::active_gpus(active_gpus(p, totals), false),
+        DetailColumn::Network => format::net_rate(totals.map_or(p.net_rate, |t| t.net_rate)),
         DetailColumn::Signature => signature_text(info),
         // 没有读数（进程打不开或系统不支持）留空；应用行显示应用自身进程的状态。
         DetailColumn::EcoMode => match p.eco_mode {
@@ -195,9 +202,13 @@ pub fn services_text(names: &[String]) -> String {
     }
 }
 
-/// 是否显示了 GPU 列：只有显示时采样线程才做进程级 GPU 聚合。
+/// 百分比和活跃显卡列表各自按列开关，采样线程共用同一次计数器读取。
 pub fn needs_gpu(shown: &[Shown]) -> bool {
     shown.iter().any(|s| s.column == DetailColumn::Gpu)
+}
+
+pub fn needs_active_gpus(shown: &[Shown]) -> bool {
+    shown.iter().any(|s| s.column == DetailColumn::ActiveGpus)
 }
 
 /// 是否显示了“效率模式”列：只有显示时采样线程才按进程读取效率模式状态。
@@ -458,6 +469,7 @@ mod tests {
             private_working_set: 0,
             disk_rate: 0.0,
             gpu_usage: None,
+            active_gpus: None,
             net_rate: None,
             exited: false,
             eco_mode: None,
@@ -470,9 +482,9 @@ mod tests {
             },
             info: None,
         };
-        assert_eq!(cell(&p, DetailColumn::Status, None, None), "已挂起");
-        assert_eq!(cell(&p, DetailColumn::Handles, None, None), "12");
-        assert_eq!(cell(&p, DetailColumn::User, None, None), "");
+        assert_eq!(cell(&p, DetailColumn::Status, None), "已挂起");
+        assert_eq!(cell(&p, DetailColumn::Handles, None), "12");
+        assert_eq!(cell(&p, DetailColumn::User, None), "");
         let p = Process {
             info: Some(Arc::new(StaticInfo {
                 elevated: Some(true),
@@ -480,7 +492,7 @@ mod tests {
             })),
             ..p
         };
-        assert_eq!(cell(&p, DetailColumn::Elevated, None, None), "是");
+        assert_eq!(cell(&p, DetailColumn::Elevated, None), "是");
     }
 
     #[test]
@@ -493,6 +505,7 @@ mod tests {
             private_working_set: 0,
             disk_rate: 0.0,
             gpu_usage: None,
+            active_gpus: None,
             net_rate: None,
             exited: false,
             eco_mode: None,
@@ -501,26 +514,26 @@ mod tests {
             counters: Default::default(),
             info: None,
         };
-        assert_eq!(cell(&p, DetailColumn::EcoMode, None, None), "");
+        assert_eq!(cell(&p, DetailColumn::EcoMode, None), "");
         let on = Process { eco_mode: Some(true), ..p.clone() };
         let off = Process { eco_mode: Some(false), ..p.clone() };
-        assert_eq!(cell(&on, DetailColumn::EcoMode, None, None), "已启用");
-        assert_eq!(cell(&off, DetailColumn::EcoMode, None, None), "未启用");
+        assert_eq!(cell(&on, DetailColumn::EcoMode, None), "已启用");
+        assert_eq!(cell(&off, DetailColumn::EcoMode, None), "未启用");
         // 服务列（#85）：不承载服务为空；多个服务用“、”连接；过多时截断并注明总数。
-        assert_eq!(cell(&p, DetailColumn::Services, None, None), "");
+        assert_eq!(cell(&p, DetailColumn::Services, None), "");
         let names = |n: usize| (1..=n).map(|i| format!("S{i}")).collect::<Vec<_>>();
         let hosting = |n: usize| Process { services: Some(names(n).into()), ..p.clone() };
-        assert_eq!(cell(&hosting(1), DetailColumn::Services, None, None), "S1");
-        assert_eq!(cell(&hosting(3), DetailColumn::Services, None, None), "S1、S2、S3");
-        assert_eq!(cell(&hosting(SERVICES_SHOWN), DetailColumn::Services, None, None), "S1、S2、S3、S4、S5、S6");
-        assert_eq!(cell(&hosting(SERVICES_SHOWN + 4), DetailColumn::Services, None, None), "S1、S2、S3、S4、S5、S6…（共 10 个）");
+        assert_eq!(cell(&hosting(1), DetailColumn::Services, None), "S1");
+        assert_eq!(cell(&hosting(3), DetailColumn::Services, None), "S1、S2、S3");
+        assert_eq!(cell(&hosting(SERVICES_SHOWN), DetailColumn::Services, None), "S1、S2、S3、S4、S5、S6");
+        assert_eq!(cell(&hosting(SERVICES_SHOWN + 4), DetailColumn::Services, None), "S1、S2、S3、S4、S5、S6…（共 10 个）");
         assert!(needs_services(&[Shown { column: DetailColumn::Services, width: 180.0 }]));
         assert!(!needs_services(&[Shown { column: DetailColumn::Gpu, width: 72.0 }]));
         assert!(needs_eco(&[Shown { column: DetailColumn::EcoMode, width: 88.0 }]));
         assert!(!needs_eco(&[Shown { column: DetailColumn::Gpu, width: 72.0 }]));
-        assert_eq!(cell(&p, DetailColumn::Gpu, p.gpu_usage, None), "—");
-        assert_eq!(cell(&p, DetailColumn::Gpu, Some(0.0), None), "0%");
-        assert_eq!(cell(&p, DetailColumn::Gpu, Some(37.46), None), "37.5%");
+        assert_eq!(cell(&p, DetailColumn::Gpu, None), "—");
+        assert_eq!(cell(&Process { gpu_usage: Some(0.0), ..p.clone() }, DetailColumn::Gpu, None), "0%");
+        assert_eq!(cell(&Process { gpu_usage: Some(37.46), ..p.clone() }, DetailColumn::Gpu, None), "37.5%");
         assert!(right_aligned(DetailColumn::Gpu) && default_descending(DetailColumn::Gpu));
     }
 }

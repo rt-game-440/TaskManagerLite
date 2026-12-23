@@ -243,10 +243,10 @@ fn group_title(h: GroupHeader) -> String {
     format!("{} ({})", crate::texts::group_name(h.group), h.count)
 }
 
-/// 进程行显示的 (CPU, 内存, 磁盘, GPU, 网络)：分组视图的应用行是自身加全部后代的合计，其余行是各自的值。
-fn row_values(p: &Process, r: &ViewRow) -> (f32, u64, f64, Option<f32>, Option<f64>) {
-    r.totals.map_or((p.cpu_usage, p.private_working_set, p.disk_rate, p.gpu_usage, p.net_rate), |t| {
-        (t.cpu_usage, t.private_working_set, t.disk_rate, t.gpu_usage, t.net_rate)
+/// 基本资源列：分组视图的应用行是自身加全部后代的合计，其余行是各自的值。
+fn row_values(p: &Process, r: &ViewRow) -> (f32, u64, f64) {
+    r.totals.as_ref().map_or((p.cpu_usage, p.private_working_set, p.disk_rate), |t| {
+        (t.cpu_usage, t.private_working_set, t.disk_rate)
     })
 }
 
@@ -1355,6 +1355,7 @@ impl Controller {
         };
         let procs = &s.snapshot.processes;
         let marks = self.settings.borrow().row_marks;
+        let show_active_gpus = crate::details::needs_active_gpus(&s.details);
         // 仅在可见结果中区分同名实例。数字搜索还可能命中 PID 前缀。
         let needle = s.opts.filter.trim();
         let numeric = !needle.is_empty() && needle.bytes().all(|b| b.is_ascii_digit());
@@ -1390,7 +1391,7 @@ impl Controller {
                     selected_index = i as i32;
                 }
                 // 分组视图的应用行显示“自身 + 全部后代”的合计，其余行显示各自的值。
-                let (cpu, memory, disk, gpu, net) = row_values(p, r);
+                let (cpu, memory, disk) = row_values(p, r);
                 let [cpu_text, memory_text, disk_text] = basic_texts(cpu, memory, disk);
                 ProcRow {
                     name: p.name.as_str().into(),
@@ -1423,7 +1424,15 @@ impl Controller {
                         .cloned()
                         .unwrap_or_else(|| self.blank_icon.clone()),
                     header: false,
-                    extra: Self::detail_cells(s, p, gpu, net),
+                    extra: Self::detail_cells(s, p, r.totals.as_ref()),
+                    active_gpus_tip: if show_active_gpus
+                        && let Some(cards) = crate::details::active_gpus(p, r.totals.as_ref())
+                        && cards.len() > 1
+                    {
+                        crate::texts::active_gpus(Some(cards), true).into()
+                    } else {
+                        SharedString::default()
+                    },
                 }
             })
             .collect();
@@ -1640,6 +1649,7 @@ mod tests {
             private_working_set: 0,
             disk_rate: 0.0,
             gpu_usage: None,
+            active_gpus: None,
             net_rate: None,
             exited: false,
             eco_mode: None,

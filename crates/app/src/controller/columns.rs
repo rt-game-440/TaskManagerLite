@@ -116,6 +116,7 @@ impl Controller {
             let mut guard = self.state.borrow_mut();
             let s = &mut *guard;
             let gpu_before = needs_gpu(&s.details);
+            let active_before = details::needs_active_gpus(&s.details);
             let eco_before = needs_eco(&s.details);
             let marks = self.settings.borrow().row_marks;
             let services_before = needs_services(&s.details) || marks;
@@ -125,6 +126,10 @@ impl Controller {
             let gpu_after = needs_gpu(&s.details);
             if gpu_before != gpu_after {
                 self.sampler.send(Command::Gpu(gpu_after));
+            }
+            let active_after = details::needs_active_gpus(&s.details);
+            if active_before != active_after {
+                self.sampler.send(Command::ActiveGpus(active_after));
             }
             // 效率模式列同理：只有显示时才按进程读取状态。
             let eco_after = needs_eco(&s.details);
@@ -169,6 +174,7 @@ impl Controller {
                 title: details::title(d.column).into(),
                 width: d.width,
                 right: details::right_aligned(d.column),
+                active_gpus: d.column == DetailColumn::ActiveGpus,
                 sort: sort_index(d.column),
                 total: match d.column {
                     DetailColumn::Gpu => 1,
@@ -296,15 +302,14 @@ impl Controller {
     }
 
     /// 当前进程行的详细信息单元格文字。
-    /// `gpu`、`net`：GPU 列与网络列的值（应用行为合计，其余行为进程自己的）。
-    pub(super) fn detail_cells(s: &State, p: &tml_core::Process, gpu: Option<f32>, net: Option<f64>) -> ModelRc<SharedString> {
+    pub(super) fn detail_cells(s: &State, p: &tml_core::Process, totals: Option<&tml_core::Totals>) -> ModelRc<SharedString> {
         if s.details.is_empty() {
             return ModelRc::default();
         }
         ModelRc::new(VecModel::from(
             s.details
                 .iter()
-                .map(|d| SharedString::from(details::cell(p, d.column, gpu, net)))
+                .map(|d| SharedString::from(details::cell(p, d.column, totals)))
                 .collect::<Vec<_>>(),
         ))
     }
