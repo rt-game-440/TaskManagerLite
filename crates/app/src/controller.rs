@@ -965,17 +965,24 @@ impl Controller {
             }
             // 首次采样没有基线，CPU、磁盘、网络都是 0，不画进曲线。
             if s.first_data {
-                // 这次采样 CPU、磁盘占用最高的进程（#81）：采样线程单次扫描已选出，这里只做一次哈希查找，
-                // 同一进程连续成为峰值时不分配；只采系统指标的采样没有进程快照，也就没有峰值进程。
+                // 在退出高亮等操作改变快照前保存身份。磁盘和网络共用各自的整机结果，GPU 按设备匹配。
+                let s = &mut *s;
                 let mut who_of = |at: Option<usize>| {
                     at.and_then(|i| sample.snapshot.processes.get(i))
                         .map_or(crate::peak::NO_PROC, |p| s.peak_names.intern(p.key, &p.name))
                 };
                 let (cpu_who, disk_who) = (who_of(sample.peaks.cpu), who_of(sample.peaks.disk));
+                let memory_who = who_of(sample.peaks.memory);
+                let network_who = who_of(sample.peaks.network);
                 for (id, value) in &sample.readings {
                     let who = match id.as_str() {
                         resources::CPU => cpu_who,
+                        resources::MEMORY => memory_who,
                         id if id == resources::DISK || id.starts_with("disk:") => disk_who,
+                        id if id == resources::NETWORK || id.starts_with("network:") => network_who,
+                        id if id.starts_with("gpu:") => who_of(
+                            sample.gpus.iter().find(|g| g.id == id).and_then(|g| g.peak_process)
+                        ),
                         _ => crate::peak::NO_PROC,
                     };
                     s.resources.push_with(id, now, if resumed { None } else { *value }, who);

@@ -61,7 +61,7 @@ pub struct Sample {
     pub memory_hardware: Option<MemoryHardware>,
     /// 本次 `snapshot` 里 `disk_rate` 的来源。
     pub disk_source: DiskSource,
-    /// 本次进程快照里 CPU、磁盘最高的进程（下标指向 `snapshot.processes`；只采系统指标时为空），供曲线悬停提示（#81）。
+    /// 本次快照的峰值进程下标，GPU 的下标另存于每块显卡。只采系统指标时均为空。
     pub peaks: crate::Peaks,
 }
 
@@ -135,7 +135,7 @@ impl Sampler {
     }
 
     /// 开启后每次完整采样都按 PID 聚合进程级 GPU 占用（填入 `Process::gpu_usage`）。
-    /// 仅在进程列表显示了 GPU 列时开启；关闭时不做聚合，进程的 `gpu_usage` 恒为 `None`。
+    /// 关闭时不计算跨卡最大值，`gpu_usage` 恒为 `None`，各卡曲线仍记录峰值进程。
     pub fn track_gpu_processes(&mut self, on: bool) {
         self.track_gpu_processes = on;
     }
@@ -310,7 +310,7 @@ impl Sampler {
             .filter(|_| ready)
             .map(|p| p.sample())
             .unwrap_or_default();
-        // 进程级 GPU 占用只在需要且有新进程快照时从同一份 PDH 读数里聚合，不新增采集源。
+        // 完整采样复用同一份 PDH 读数选出各卡峰值进程，并按需填充进程列。
         let gpus = match &mut self.gpu {
             GpuCounter::Ready(probe) if ready => probe.sample(
                 &mut snapshot.processes, self.track_gpu_processes, self.track_active_gpus,

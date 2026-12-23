@@ -58,14 +58,19 @@ pub struct ProcessSnapshot {
 pub struct Peaks {
     /// CPU 占用最高的进程。
     pub cpu: Option<usize>,
+    /// 专用工作集最大的进程。
+    pub memory: Option<usize>,
     /// 磁盘速率最高的进程（口径随 `DiskSource` 变化）。
     pub disk: Option<usize>,
+    /// 全机网络收发速率最高的进程（仅在 ETW 提供读数时可用）。
+    pub network: Option<usize>,
 }
 
 impl ProcessSnapshot {
-    /// 单次扫描取 CPU 占用与磁盘速率最高的进程：只取最大值，不排序、不分配。并列时取先出现的。
+    /// 单次扫描取各项最高的进程，不排序、不分配。并列时取先出现的。GPU 按设备另计。
     pub fn peaks(&self) -> Peaks {
         let (mut cpu, mut disk) = ((0.0f32, None), (0.0f64, None));
+        let (mut memory, mut network) = ((0u64, None), (0.0f64, None));
         for (i, p) in self.processes.iter().enumerate() {
             if p.cpu_usage > cpu.0 {
                 cpu = (p.cpu_usage, Some(i));
@@ -73,8 +78,14 @@ impl ProcessSnapshot {
             if p.disk_rate > disk.0 {
                 disk = (p.disk_rate, Some(i));
             }
+            if p.private_working_set > memory.0 {
+                memory = (p.private_working_set, Some(i));
+            }
+            if let Some(rate) = p.net_rate && rate > network.0 {
+                network = (rate, Some(i));
+            }
         }
-        Peaks { cpu: cpu.1, disk: disk.1 }
+        Peaks { cpu: cpu.1, memory: memory.1, disk: disk.1, network: network.1 }
     }
 }
 
@@ -230,11 +241,28 @@ mod tests {
             &mut |_| false,
         );
         let peaks = s.peaks();
-        assert_eq!(peaks, Peaks { cpu: Some(1), disk: Some(0) });
+        assert_eq!(peaks, Peaks { cpu: Some(1), disk: Some(0), ..Default::default() });
         assert_eq!(s.processes[peaks.cpu.unwrap()].key.pid, 11);
         // 两次采样之间没有任何增量：没有最高进程。
         let idle = b.advance(vec![raw(10, 1, 10_000_000, 9000), raw(11, 1, 30_000_000, 1000)], 100_000_000, 1.0, &mut |_| false);
         assert_eq!(idle.peaks(), Peaks::default());
         assert_eq!(ProcessSnapshot::default().peaks(), Peaks::default());
+    }
+
+    #[test]
+    fn peaks_use_private_memory_and_available_network_rates() {
+        let mut s = Baseline::default().advance(
+            (1..=3).map(|pid| raw(pid, 1, 0, 0)).collect(), 0, 0.0, &mut |_| false,
+        );
+        s.processes[0].counters.working_set = 9999;
+        s.processes[1].private_working_set = 400;
+        s.processes[2].private_working_set = 400;
+        assert_eq!(s.peaks(), Peaks { memory: Some(1), ..Default::default() });
+        s.processes[1].net_rate = Some(0.0);
+        assert_eq!(s.peaks().network, None);
+        s.processes[2].net_rate = Some(20.0);
+        assert_eq!(s.peaks().network, Some(2));
+        s.processes[0].net_rate = Some(20.0);
+        assert_eq!(s.peaks().network, Some(0));
     }
 }
