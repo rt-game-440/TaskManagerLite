@@ -167,7 +167,7 @@ impl Controller {
             "disk" => ResourceKind::Disk,
             "network" => ResourceKind::Network,
             "gpu" => ResourceKind::Gpu,
-            other => return self.log.borrow_mut().line(format!("悬停 钩子 未知的曲线 {other}")),
+            _ => return self.log.borrow_mut().line("悬停 钩子 未知的曲线"),
         };
         let id = self.state.borrow().resources.instances().iter().find(|i| i.kind == kind).map(|i| i.id.clone());
         let Some(id) = id else { return self.log.borrow_mut().line(format!("悬停 钩子 曲线={curve} 状态=没有这类曲线")) };

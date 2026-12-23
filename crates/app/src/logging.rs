@@ -34,6 +34,68 @@ impl Log {
             let _ = writeln!(f, "{} {}", tml_core::local_timestamp(), msg.as_ref());
         }
     }
+
+    /// 搜索框可能含路径、命令行或地址。日志只接收状态与行数。
+    pub fn search(&mut self, page: &'static str, empty: bool, shown: usize, total: Option<usize>) {
+        let state = if empty { "清空" } else { "筛选" };
+        match total {
+            Some(total) => self.line(format!("{page} 搜索={state} 显示 {shown}/{total}")),
+            None => self.line(format!("{page} 搜索={state} 显示 {shown} 行")),
+        }
+    }
+
+    /// 响应里的地址、标签和错误描述不能直接写入日志。
+    pub fn update(
+        &mut self,
+        result: &Result<tml_core::update::UpdateStatus, tml_core::update::UpdateError>,
+        elapsed: std::time::Duration,
+    ) {
+        use tml_core::update::{RELEASES_PAGE, UpdateError, UpdateStatus};
+        let summary = match result {
+            Ok(UpdateStatus::UpToDate { latest }) => format!("最新 最新版={latest}"),
+            Ok(UpdateStatus::Available(r)) => {
+                let page = if r.url == RELEASES_PAGE { "发布列表" } else { "版本详情" };
+                format!("有新版本 最新版={} 发布页={page}", r.version)
+            }
+            Err(e) => {
+                let reason = match e {
+                    UpdateError::BadCurrentVersion(_) => "当前版本无效",
+                    UpdateError::Timeout => "超时",
+                    UpdateError::Unreachable(_) => "连接失败",
+                    UpdateError::Secure(_) => "安全连接失败",
+                    UpdateError::Network(_) => "网络错误",
+                    UpdateError::NoRelease => "无正式发布",
+                    UpdateError::RateLimited => "请求过于频繁",
+                    UpdateError::Http(_) => "HTTP",
+                    UpdateError::BadResponse => "响应无效",
+                    UpdateError::BadTag(_) => "标签无效",
+                };
+                format!("失败 原因={reason} 错误码={:?}", e.code())
+            }
+        };
+        self.line(format!("检查更新 结果={summary} 耗时={} ms", elapsed.as_millis()));
+    }
+
+    pub fn end_error(&mut self, action: &'static str, pid: u32, error: &tml_core::EndError) {
+        use tml_core::{EndError, SystemError};
+        let reason = match error {
+            EndError::Gone => "已退出".into(),
+            EndError::AccessDenied => "拒绝访问".into(),
+            EndError::Other(SystemError::Win32(code)) => format!("错误码={code}"),
+            EndError::Other(SystemError::Other { code, .. }) => format!("HRESULT={code:#010x}"),
+        };
+        self.line(format!("{action}失败 pid={pid} {reason}"));
+    }
+
+    /// 外壳的错误描述可能包含传入的路径或搜索词。
+    pub fn shell_error(&mut self, action: &'static str, error: &tml_core::ShellError) {
+        use tml_core::ShellError;
+        match error {
+            ShellError::NotFound => self.line(format!("{action}失败 文件不存在")),
+            ShellError::Failed { code, .. } => self.line(format!("{action}失败 HRESULT={code:#010x}")),
+            ShellError::ShellExecute(code) => self.line(format!("{action}失败 错误码={code}")),
+        }
+    }
 }
 
 /// 只保留最近的若干个日志文件。文件名即时间戳，按名称排序即按时间排序。

@@ -73,7 +73,7 @@ fn probe_owner(pid: u32) -> Result<(Option<u64>, Option<bool>), u32> {
     let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).map_err(|e| (e.code().0 as u32) & 0xffff)?;
     let mut code = 0u32;
     let active = unsafe { GetExitCodeProcess(h.raw(), &mut code) }.ok().map(|_| code == STILL_ACTIVE);
-    Ok((create_time(&h), active))
+    Ok((create_time(&h).ok(), active))
 }
 
 /// 会话的运行状态。

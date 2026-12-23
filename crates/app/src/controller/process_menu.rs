@@ -116,7 +116,7 @@ impl Controller {
     fn open_location(&self) {
         let Some((_, _, path)) = self.selected_with_path(tr("打开文件位置")) else { return };
         if let Err(e) = tml_core::reveal_in_explorer(&path) {
-            self.log.borrow_mut().line(format!("打开文件位置失败 {} {e:?}", path.display()));
+            self.log.borrow_mut().shell_error("打开文件位置", &e);
             self.report(STATUS_ERROR, failure(tr("打开文件位置"), &texts::shell_error(&e)));
         }
     }
@@ -147,7 +147,7 @@ impl Controller {
     fn show_properties(&self) {
         let Some((_, _, path)) = self.selected_with_path(tr("打开属性")) else { return };
         if let Err(e) = tml_core::show_properties(&path) {
-            self.log.borrow_mut().line(format!("打开属性失败 {} {e:?}", path.display()));
+            self.log.borrow_mut().shell_error("打开属性", &e);
             self.report(STATUS_ERROR, failure(tr("打开属性"), &texts::shell_error(&e)));
         }
     }
@@ -168,7 +168,7 @@ impl Controller {
     fn search_online(&self) {
         let Some((_, name, _)) = self.selected_process() else { return };
         if let Err(e) = tml_core::search_online(&name) {
-            self.log.borrow_mut().line(format!("在线搜索失败 {name} {e:?}"));
+            self.log.borrow_mut().shell_error("在线搜索", &e);
             self.report(STATUS_ERROR, failure(tr("在线搜索"), &texts::shell_error(&e)));
         }
     }

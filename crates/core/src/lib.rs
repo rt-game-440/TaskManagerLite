@@ -1,6 +1,7 @@
 //! TaskManagerLite 的采集与领域逻辑，不依赖界面。
 
 mod apps;
+mod atomic_file;
 mod autostart;
 pub mod startup;
 mod clipboard;
@@ -12,6 +13,7 @@ mod details;
 mod diskio;
 mod disks;
 mod dump;
+mod end_tree;
 pub mod modules;
 pub mod handles;
 pub mod threads;
@@ -38,6 +40,7 @@ mod view;
 mod winops;
 
 pub use apps::{app_pids, app_windows};
+pub use atomic_file::write_atomic;
 pub use autostart::{AUTOSTART_ARG, AUTOSTART_TEST_KEY_ENV, Autostart, AutostartError, AutostartKey};
 pub use clipboard::{clipboard_text, set_clipboard_text};
 pub use control::{EndError, end_process, is_elevated, relaunch_elevated};
@@ -46,6 +49,7 @@ pub use details::{Arch, Counters, DetailColumn, StaticInfo, StaticReader, local_
 mod gpu;
 pub use gpu::Gpu;
 pub use dump::{DumpError, DumpKind, can_dump as can_dump_process, estimate_full_size as dump_size_estimate, write_dump};
+pub use end_tree::{EndTreeOutcome, EndTreePlan, EndTreeReport, TreeChange};
 pub use disks::{DiskVolume, MediaType, PhysicalDisk};
 pub use error::{ElevationError, SystemError};
 pub use etw::{DiskTrace, StartError, TraceGuard, TraceState, stop_all as stop_disk_trace};

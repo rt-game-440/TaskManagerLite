@@ -22,12 +22,14 @@ mod tray;
 mod toolbar_fit;
 
 use std::cell::{Cell, RefCell};
+use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
 use slint::{ComponentHandle, RenderingState, Timer, TimerMode};
 
 use controller::Controller;
+use settings::{LoadOutcome, Settings, Store};
 
 slint::include_modules!();
 
@@ -53,7 +55,77 @@ const UNRESTRICTED_FLAGS: [&str; 12] = [
     "--allow-multiple",
 ];
 
-fn main() -> Result<(), slint::PlatformError> {
+enum Recovery {
+    Close,
+    Temporary,
+    Loaded(Box<Settings>),
+}
+
+fn show_read_error(dialog: &SettingsRecovery, error: std::io::Error) {
+    use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, WIN32_ERROR};
+    let code = error.raw_os_error().unwrap_or(0);
+    dialog.set_error_code(code);
+    dialog.set_issue(match WIN32_ERROR(code as u32) {
+        ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION => SettingsReadIssue::Busy,
+        _ => SettingsReadIssue::Unreadable,
+    });
+}
+
+/// 尚未读到原设置时不启动控制器，避免退出、改偏好和保存运行历史等入口写回默认值。
+fn recover_settings(store: Store, error: std::io::Error) -> Result<Recovery, slint::PlatformError> {
+    let dialog = SettingsRecovery::new()?;
+    i18n::apply_slint();
+    show_read_error(&dialog, error);
+    let choice = Rc::new(Cell::new(Recovery::Close));
+    let temporary = choice.clone();
+    let poll = Rc::new(Timer::default());
+    let stop_retry = poll.clone();
+    dialog.on_use_temporary(move || {
+        stop_retry.stop();
+        temporary.set(Recovery::Temporary);
+        let _ = slint::quit_event_loop();
+    });
+
+    // 只在这个窗口存活期间重试。占用期间文件可能被移走或只写了一半，只接受完整的原设置。
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let worker = std::thread::Builder::new().name("settings-retry".into()).spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let result = store.load();
+        let loaded = matches!(result, Ok((_, LoadOutcome::Loaded)));
+        if tx.send(result).is_err() || loaded {
+            break;
+        }
+    });
+    if worker.is_ok() {
+        let weak = dialog.as_weak();
+        let recovered = choice.clone();
+        poll.start(TimerMode::Repeated, Duration::from_millis(100), move || {
+            let Some(dialog) = weak.upgrade() else { return };
+            match rx.try_recv() {
+                Ok(Ok((s, outcome))) => {
+                    dialog.set_error_code(0);
+                    match outcome {
+                        LoadOutcome::Loaded => {
+                            recovered.set(Recovery::Loaded(Box::new(s)));
+                            let _ = slint::quit_event_loop();
+                        }
+                        LoadOutcome::Corrupt => dialog.set_issue(SettingsReadIssue::Invalid),
+                        LoadOutcome::Missing => dialog.set_issue(SettingsReadIssue::Missing),
+                    }
+                }
+                Ok(Err(e)) => show_read_error(&dialog, e),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => dialog.set_retrying(false),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        });
+    } else {
+        dialog.set_retrying(false);
+    }
+    dialog.run()?;
+    Ok(choice.replace(Recovery::Close))
+}
+
+fn main() -> Result<ExitCode, slint::PlatformError> {
     if let Some(code) = tml_core::startup::run_cli(&std::env::args().collect::<Vec<_>>()) {
         std::process::exit(code);
     }
@@ -74,7 +146,7 @@ fn main() -> Result<(), slint::PlatformError> {
     } else {
         match tml_core::acquire(tml_core::is_relaunch(std::env::args())) {
             tml_core::Acquired::Primary(i) => Some(i),
-            tml_core::Acquired::Existing => return Ok(()),
+            tml_core::Acquired::Existing => return Ok(ExitCode::SUCCESS),
         }
     };
     // `--measure-startup`：首个带进程快照的帧渲染完成后记录耗时并退出，供测量脚本使用。
@@ -86,11 +158,34 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // 设置在创建窗口前读取（一个很小的文件）；开发模式不读写用户设置，保证截图与测量可复现。
     let dev_mode = measure || std::env::args().any(|a| a == "--screenshot" || a == "--menu-shot" || a == "--menu-action" || a == "--service-action" || a == "--connections-action" || a == "--check-update" || a == "--hover-shot");
-    let store = if dev_mode { None } else { settings::Store::from_env() };
-    let (loaded, outcome) = store.as_ref().map_or((settings::Settings::default(), None), |s| {
-        let (settings, outcome) = s.load();
-        (settings, Some(outcome))
-    });
+    let export = std::env::args().skip_while(|a| a != "--export-csv").nth(1);
+    let mut store = if dev_mode { None } else { Store::from_env() };
+    let (loaded, outcome) = match store.as_ref().map(|source| (source, source.load())) {
+        None => (Settings::default(), None),
+        Some((_, Ok((settings, outcome)))) => (settings, Some(outcome)),
+        Some((source, Err(e))) => {
+            log.line(format!("设置读取失败 类别={:?} 错误码={:?}", e.kind(), e.raw_os_error()));
+            // 无人值守的导出不能弹交互窗口，也不能拿默认列替代用户的选择。
+            if export.is_some() {
+                return Ok(ExitCode::FAILURE);
+            }
+            if !lang_forced {
+                i18n::set_lang(i18n::system_lang());
+            }
+            match recover_settings(source.clone(), e)? {
+                Recovery::Loaded(settings) => {
+                    log.line("设置重试读取成功");
+                    (*settings, Some(LoadOutcome::Loaded))
+                }
+                Recovery::Temporary => {
+                    log.line("使用临时设置，本次不保存");
+                    store = None;
+                    (Settings::default(), None)
+                }
+                Recovery::Close => return Ok(ExitCode::SUCCESS),
+            }
+        }
+    };
     // 语言：命令行 / 环境变量优先；开发模式（截图、测量）不读设置，保持中文；否则按设置（默认跟随系统）。
     if !lang_forced && !dev_mode {
         i18n::set_lang(i18n::resolve(loaded.language));
@@ -98,13 +193,17 @@ fn main() -> Result<(), slint::PlatformError> {
     log.line(format!("设置 {outcome:?} 窗口={:?}", loaded.window));
     // 被 IFEO 重定向启动时，第一个参数是 taskmgr.exe 的路径（其余页签参数同理），本程序不使用它们。
     if tml_core::launched_as_taskmgr_debugger(&std::env::args().collect::<Vec<_>>()) {
-        log.line("由 Taskmgr.exe 的 IFEO 重定向启动");
+        log.line("由 IFEO 重定向启动");
     }
     // 意愿为开启时核对登记是否仍指向本 exe（只读一个注册表值）；失效的处理入口在设置页。
     if loaded.replace_taskmgr
         && let Ok(exe) = std::env::current_exe()
     {
-        log.line(format!("接管任务管理器 意愿=开 登记={:?}", tml_core::Ifeo::system().status(&exe)));
+        let code = match tml_core::Ifeo::system().status(&exe) {
+            Ok(registration) => registration.exit_code(),
+            Err(e) => e.exit_code(),
+        };
+        log.line(format!("接管任务管理器 意愿=开 登记结果码={code}"));
     }
 
     let ui = AppWindow::new()?;
@@ -203,9 +302,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // `--export-csv <process|performance>=<路径>`：自动化验收 CSV 导出（不弹对话框，写完即退出，读写设置与正常启动相同）。
-    if let Some(spec) = std::env::args().skip_while(|a| a != "--export-csv").nth(1) {
-        controller.queue_export(&spec);
-    }
+    let exported = export.map(|spec| controller.queue_export(spec));
 
     // `--history-prefill <秒>`：测试钩子，给全部曲线灌入合成历史，用来测各窗口填满后的内存与开销（#86）。
     if let Some(secs) = std::env::args().skip_while(|a| a != "--history-prefill").nth(1).and_then(|v| v.parse().ok()) {
@@ -251,5 +348,5 @@ fn main() -> Result<(), slint::PlatformError> {
     controller.remove_tray();
     drop(poll);
     CONTROLLER.with(|c| c.borrow_mut().take());
-    Ok(())
+    Ok(if exported.is_some_and(|ok| !ok.get()) { ExitCode::FAILURE } else { ExitCode::SUCCESS })
 }

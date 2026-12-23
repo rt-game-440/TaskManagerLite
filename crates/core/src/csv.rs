@@ -36,9 +36,9 @@ pub fn to_bytes<S: AsRef<str>>(rows: &[Vec<S>]) -> Vec<u8> {
     out
 }
 
-/// 写成文件（覆盖已有文件）。失败时返回系统错误码。
+/// 完整落盘后再覆盖已有文件。失败时保留原报表并返回系统错误码。
 pub fn write_file<S: AsRef<str>>(path: &Path, rows: &[Vec<S>]) -> Result<(), SystemError> {
-    std::fs::write(path, to_bytes(rows)).map_err(SystemError::from)
+    crate::write_atomic(path, &to_bytes(rows)).map_err(SystemError::from)
 }
 
 /// 制表符分隔的一行文本（不含行尾），用于复制到剪贴板。
@@ -161,5 +161,30 @@ mod tests {
         // 目录不存在：ERROR_PATH_NOT_FOUND (3)。
         assert_eq!(write_file(&missing, &[vec!["x"]]), Err(SystemError::Win32(3)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 不能替换时保留旧报表且解锁后可重试() {
+        use std::fs;
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        let dir = std::env::temp_dir().join(format!("tml-csv-replace-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("进程列表.csv");
+        let original = "原报表\r\n".as_bytes();
+        fs::write(&path, original).unwrap();
+        // 允许直接改写，但不允许删除或替换。导出不能退回到先截断再写入。
+        let lock = fs::OpenOptions::new().read(true)
+            .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0).open(&path).unwrap();
+        let rows = [vec!["名称", "x,y"]];
+        assert!(write_file(&path, &rows).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        drop(lock);
+        write_file(&path, &rows).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), "\u{feff}名称,\"x,y\"\r\n".as_bytes());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

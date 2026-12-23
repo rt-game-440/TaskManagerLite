@@ -7,13 +7,13 @@
 #   2. 进程树视图：多出“层级”列，层级满足先序遍历（每行的层级不超过上一行加 1），子进程的层级 >= 1。
 #   3. 分组视图：多出“分组”“层级”列，应用在前、后台进程在后，后台进程层级为 0，应用内部层级满足先序遍历。
 #   4. 性能快照：表头、各资源的当前数值、曲线数据（时间窗口内、按时间升序、距今在 [-60, 0]）、内存使用率与已用/总量一致。
-#   5. 写文件失败（目录不存在）：不崩溃，日志记录错误码 3；不写任何内容。
+#   5. 写文件失败（目录不存在或禁止删除）：不崩溃，记录错误码，不残留文件。
 #   6. 复制所选行（`--menu-action copy-row:<pid>`，平铺与分组）：剪贴板里是制表符分隔的一行，列与导出一致。
 #   7. 键盘 Ctrl+C（真实按键，可用 -SkipKeyboard 跳过）：进程页用方向键选中一行后 Ctrl+C 复制该行；搜索框有焦点时不触发复制所选行。
 #   8. 界面操作（真实鼠标与按键，同样受 -SkipKeyboard 控制）：右键表头 -> “导出为 CSV…” -> 敏感列提示（Esc 取消不弹保存对话框；
 #      “继续导出”后弹出系统保存对话框，Esc 取消不报错；粘贴路径回车后写出文件）；性能页点“导出当前快照…”保存。
 #      按钮位置按客户区尺寸、居中的对话框推算（窗口宽度 >= 900 时侧边栏 160 逻辑像素）。
-# 只结束自己启动的进程；剪贴板原有文本在结束时还原。
+# 只结束自己启动的进程，结束时还原剪贴板。
 # 用法：pwsh scripts/test-export-csv.ps1 [-Exe target/release/TaskManagerLite.exe] [-SkipKeyboard]
 # 键盘部分需要交互式桌面，且运行期间不要动键盘鼠标和窗口焦点。
 param(
@@ -22,6 +22,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/clipboard.ps1"
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -80,6 +81,7 @@ public static class Win {
 
 [void][Win]::SetProcessDPIAware()
 $exePath = (Resolve-Path $Exe).Path
+$savedClip = Save-TestClipboard
 $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-export-test-$(Get-Random)"
 New-Item -ItemType Directory -Force $root | Out-Null
 $failures = New-Object System.Collections.Generic.List[string]
@@ -113,6 +115,7 @@ function Run-Export($e, $spec) {
     $p = Start-Process -FilePath $exePath -ArgumentList '--export-csv', "`"$spec`"" -PassThru
     try {
         if (-not $p.WaitForExit(60000)) { $p.Kill(); [void]$p.WaitForExit(3000); Write-Host '  应用 60 秒内没有退出'; $script:failures.Add('导出钩子应在 60 秒内退出') }
+        $e.ExitCode = $p.ExitCode
     } finally { if (-not $p.HasExited) { $p.Kill() } }
     Log-Text $e
 }
@@ -150,7 +153,6 @@ function Start-UiApp {
     if ($script:main -eq [IntPtr]::Zero) { throw '等不到主窗口' }
 }
 
-$savedClip = try { Get-Clipboard -Raw -ErrorAction Stop } catch { $null }
 $child = $null
 $app = $null
 try {
@@ -161,7 +163,7 @@ try {
     Start-Sleep -Milliseconds 800
     if ($child.HasExited) { throw '子进程没有启动' }
     $expectedCmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($child.Id)").CommandLine
-    "子进程 PID=$($child.Id) 命令行=$expectedCmd"
+    "测试子进程 PID=$($child.Id)"
     $myPid = $child.Id
 
     $details = '"detail_columns":[{"id":"user"},{"id":"path"},{"id":"command_line"},{"id":"threads"},{"id":"cpu_time"}]'
@@ -172,6 +174,7 @@ try {
     $e = New-Env 'flat' ('{"view":"flat","sort":{"key":"name","descending":false},"interval_index":0,' + $details + '}')
     $f = Join-Path $e.Dir '平铺 视图,含逗号.csv'
     $log = Run-Export $e "process=$f"
+    Check ($e.ExitCode -eq 0) '成功导出返回零退出码'
     Check (Test-Path $f) '生成了文件（文件名含中文、空格、逗号）'
     if (Test-Path $f) {
         Check (Has-Bom $f) '文件以 UTF-8 BOM 开头'
@@ -289,8 +292,25 @@ try {
     $e = New-Env 'fail' ''
     $f = Join-Path $e.Dir '不存在的目录\a.csv'
     $log = Run-Export $e "process=$f"
+    Check ($e.ExitCode -ne 0) '导出失败返回非零退出码'
     Check (-not (Test-Path $f)) '没有写出文件'
     Check ($log -match '导出 进程列表 失败 错误码=3') '日志记录失败与错误码 3（找不到路径），应用没有崩溃'
+
+    '=== 5b. 可新建和写入，但禁止删除 ==='
+    $e = New-Env 'no-delete' ''
+    $dest = (New-Item -ItemType Directory -Path (Join-Path $e.Dir '报表')).FullName
+    $before = Get-Acl -LiteralPath $dest
+    $acl = Get-Acl -LiteralPath $dest
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'DeleteSubdirectoriesAndFiles', 'Deny'))
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'Delete', 'ObjectInherit', 'InheritOnly', 'Deny'))
+    try {
+        Set-Acl -LiteralPath $dest -AclObject $acl
+        $f = Join-Path $dest '新建.csv'
+        $log = Run-Export $e "process=$f"
+        Check ($e.ExitCode -ne 0 -and $log -match '导出 进程列表 失败 错误码=5\b') '权限不足时保留错误码 5'
+        Check (@(Get-ChildItem -LiteralPath $dest -Force).Count -eq 0) '失败后没有报表或临时文件'
+    } finally { Set-Acl -LiteralPath $dest -AclObject $before }
 
     '=== 6. 复制所选行（--menu-action copy-row） ==='
     $copyEnv = New-Env 'copy' ''
@@ -310,10 +330,12 @@ try {
     $got = Copy-Row ''
     if (-not $got) { '  （剪贴板没有拿到内容，重试一次）'; $got = Copy-Row '' }
     $cells = if ($got) { $got.TrimEnd("`r", "`n") -split "`t" } else { @() }
-    Check ($cells.Count -eq 5) "平铺视图：制表符分隔的 5 列（名称、PID、CPU、内存、磁盘）：$got"
+    # --menu-action 走开发模式，不读取设置，默认隐藏 PID、显示 GPU。
+    Check ($cells.Count -eq 5) "平铺视图：制表符分隔的 5 列（名称、CPU、内存、磁盘、GPU）：$got"
     if ($cells.Count -eq 5) {
-        Check ($cells[0] -eq 'powershell.exe' -and $cells[1] -eq "$myPid") '名称与 PID 对应所选进程'
-        Check ($cells[2] -match '%$' -and $cells[3] -match ' MB$' -and $cells[4] -match ' MB/s$') 'CPU、内存、磁盘使用界面格式'
+        Check ($cells[0] -eq 'powershell.exe') '名称对应所选进程'
+        Check ($cells[1] -match '%$' -and $cells[2] -match ' MB$' -and $cells[3] -match ' MB/s$' -and
+            $cells[4] -match '^(—|[0-9.]+%)$') 'CPU、内存、磁盘、GPU 使用界面格式'
     }
     Check ($got -and $got.TrimEnd("`r", "`n") -notmatch "`n") '只有一行，没有表头'
     $got = Copy-Row ':group'
@@ -322,12 +344,12 @@ try {
     Check ($cells.Count -eq 7) "分组视图：7 列（分组、层级 + 基本五列）：$got"
     if ($cells.Count -eq 7) {
         Check (@('应用', '后台进程') -contains $cells[0] -and $cells[1] -match '^\d+$') "分组与层级列（$($cells[0]) / $($cells[1])）"
-        Check ($cells[2] -eq 'powershell.exe' -and $cells[3] -eq "$myPid") '分组视图里复制的仍是所选进程'
+        Check ($cells[2] -eq 'powershell.exe' -and $cells[3] -match '%$') '分组视图里复制的仍是所选进程及其 CPU 占用'
     }
 
     if (-not $SkipKeyboard) {
         '=== 7. 键盘 Ctrl+C（真实按键） ==='
-        $kEnv = New-Env 'keys' '{"view":"flat","sort":{"key":"pid","descending":false},"interval_index":1}'
+        $kEnv = New-Env 'keys' '{"view":"flat","sort":{"key":"pid","descending":false},"interval_index":1,"detail_columns":[]}'
         $env:TML_SETTINGS_DIR = $kEnv.Settings; $env:TML_LOG_DIR = $kEnv.Logs
         $env:TML_INSTANCE_ID = "exportcsv$(Get-Random)"
         Start-UiApp
@@ -341,7 +363,7 @@ try {
         function Key([uint16[]]$vks) { Focus-App; [Win]::Chord($vks) }
         $kLog = { $f = Get-ChildItem $kEnv.Logs -Filter *.log | Select-Object -First 1; Get-Content $f.FullName -Raw -Encoding utf8 }
         Check (WaitUntil { (& $kLog) -match '首个快照帧' } 10) '应用已出首个快照'
-        # 平铺按 PID 升序，向下一格选中第一行（System Idle Process，PID 0）。
+        # 平铺按 PID 升序，空闲进程不在列表中，向下一格选中第一行（System，PID 4）。
         Key @([uint16]0x28)
         Start-Sleep -Milliseconds 300
         Set-Clipboard -Value 'TML-SENTINEL'
@@ -349,7 +371,7 @@ try {
         $ok = WaitUntil { (Get-Clipboard -Raw) -ne 'TML-SENTINEL' } 5
         $clip = Get-Clipboard -Raw
         $cells = if ($clip) { $clip.TrimEnd("`r", "`n") -split "`t" } else { @() }
-        Check ($ok -and $cells.Count -eq 5 -and $cells[1] -match '^\d+$') "进程页 Ctrl+C 复制了所选行（5 列）：$clip"
+        Check ($ok -and $cells.Count -eq 5 -and $cells[0] -eq 'System' -and $cells[1] -eq '4') "进程页 Ctrl+C 复制了所选行（5 列）：$clip"
         Check ((& $kLog) -match '复制所选行 成功 列=5') '日志记录复制成功'
         # 搜索框有焦点时 Ctrl+C 不触发“复制所选行”。
         $before = ([regex]::Matches((& $kLog), '复制所选行 成功')).Count
@@ -425,9 +447,14 @@ try {
         }
 
         # 性能页：Ctrl+2，顶栏的“导出当前快照…”图标按钮（顶栏高 56，右内边距 12，迷你模式按钮 32 在最右，左侧间距 8，再左 32 即导出）。
-        Key @([uint16]0x11, [uint16]0x32); Start-Sleep -Milliseconds 800
+        Key @([uint16]0x11, [uint16]0x32)
+        if (-not (WaitUntil { (& $uLog) -match '界面事件 page=1\b' } 5)) { throw '保存后未切换到性能页' }
+        $o = New-Object Win+POINT
+        [void][Win]::ClientToScreen($main, [ref]$o)
         Click-At ($lw - 12 - 32 - 8 - 16) 28 $false
-        Check (Wait-SaveDialog) '性能页“导出当前快照…”弹出保存对话框（没有敏感列提示）'
+        $opened = Wait-SaveDialog
+        Check $opened '性能页“导出当前快照…”弹出保存对话框（没有敏感列提示）'
+        if (-not $opened) { throw "未收到性能快照保存对话框，打开请求次数 $(& $count '导出 性能快照 打开保存对话框')" }
         $savedPerf = Join-Path $uEnv.Dir 'ui 性能快照.csv'
         Set-Clipboard -Value $savedPerf
         [Win]::Chord([uint16]0x11, [uint16]0x56); Start-Sleep -Milliseconds 400
@@ -441,11 +468,14 @@ try {
     }
 }
 finally {
-    if ($app -and -not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(3000) }
-    if ($child -and -not $child.HasExited) { $child.Kill(); [void]$child.WaitForExit(3000) }
-    if ($null -ne $savedClip) { Set-Clipboard -Value $savedClip } else { Set-Clipboard -Value $null }
-    Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
-    Remove-Item Env:TML_INSTANCE_ID -ErrorAction SilentlyContinue
+    try {
+        if ($app -and -not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(3000) }
+        if ($child -and -not $child.HasExited) { $child.Kill(); [void]$child.WaitForExit(3000) }
+    } finally {
+        Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item Env:TML_INSTANCE_ID -ErrorAction SilentlyContinue
+        Restore-TestClipboard $savedClip
+    }
 }
 
 if ($failures.Count -gt 0) { "失败 $($failures.Count) 项："; $failures | ForEach-Object { "  - $_" }; exit 1 }

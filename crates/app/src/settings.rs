@@ -6,7 +6,7 @@
 //! - 新增设置项：在 `Settings` 加字段，并在 `from_value` / `apply_to` 中各补一行。
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -597,11 +597,12 @@ impl Settings {
 pub enum LoadOutcome {
     Loaded,
     Missing,
-    /// 文件无法读取或不是合法 JSON，已使用默认值。
+    /// 文件已读出，但内容损坏或超过大小限制。
     Corrupt,
 }
 
 /// 设置文件的位置。`None` 的场合（开发模式）既不读也不写。
+#[derive(Clone)]
 pub struct Store {
     path: PathBuf,
 }
@@ -623,24 +624,20 @@ impl Store {
         &self.path
     }
 
-    /// 临时文件名带进程 id：提权重启期间新旧实例可能同时存在，不能争用同一个临时文件。
-    fn tmp_path(&self) -> PathBuf {
-        self.path.with_extension(format!("json.{}.tmp", std::process::id()))
-    }
-
-    pub fn load(&self) -> (Settings, LoadOutcome) {
-        // 设置文件只有几百字节；异常巨大的文件视为损坏，避免启动时被它拖住。
-        if fs::metadata(&self.path).is_ok_and(|m| m.len() > MAX_FILE_BYTES) {
-            return (Settings::default(), LoadOutcome::Corrupt);
+    /// 只有确认文件缺失或内容确实损坏时才允许用默认值重建。读取失败不能视为损坏。
+    pub fn load(&self) -> io::Result<(Settings, LoadOutcome)> {
+        let file = match fs::File::open(&self.path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Settings::default(), LoadOutcome::Missing)),
+            Err(e) => return Err(e),
+        };
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Ok((Settings::default(), LoadOutcome::Corrupt));
         }
-        match fs::read(&self.path) {
-            Ok(bytes) => {
-                let (s, ok) = Settings::parse(&String::from_utf8_lossy(&bytes));
-                (s, if ok { LoadOutcome::Loaded } else { LoadOutcome::Corrupt })
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (Settings::default(), LoadOutcome::Missing),
-            Err(_) => (Settings::default(), LoadOutcome::Corrupt),
-        }
+        let (s, ok) = Settings::parse(&String::from_utf8_lossy(&bytes));
+        Ok((s, if ok { LoadOutcome::Loaded } else { LoadOutcome::Corrupt }))
     }
 
     /// 先写同目录的临时文件，落盘后改名覆盖正式文件。
@@ -648,18 +645,7 @@ impl Store {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let tmp = self.tmp_path();
-        let result = (|| {
-            let mut f = fs::File::create(&tmp)?;
-            f.write_all(settings.to_json().as_bytes())?;
-            f.sync_all()?;
-            drop(f);
-            fs::rename(&tmp, &self.path)
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        result
+        tml_core::write_atomic(&self.path, settings.to_json().as_bytes())
     }
 }
 
@@ -1018,7 +1004,7 @@ mod tests {
         text.push_str(&"x".repeat(MAX_FILE_BYTES as usize));
         text.push_str("\"}");
         fs::write(store.path(), text).unwrap();
-        assert_eq!(store.load(), (Settings::default(), LoadOutcome::Corrupt));
+        assert_eq!(store.load().unwrap(), (Settings::default(), LoadOutcome::Corrupt));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1094,13 +1080,28 @@ mod tests {
     fn 读取缺失与损坏的文件() {
         let dir = temp_dir("load");
         let store = Store::new(&dir);
-        assert_eq!(store.load(), (Settings::default(), LoadOutcome::Missing));
+        assert_eq!(store.load().unwrap(), (Settings::default(), LoadOutcome::Missing));
         fs::create_dir_all(&dir).unwrap();
         fs::write(store.path(), b"{\"view\": \"tr").unwrap();
-        assert_eq!(store.load(), (Settings::default(), LoadOutcome::Corrupt));
+        assert_eq!(store.load().unwrap(), (Settings::default(), LoadOutcome::Corrupt));
         fs::write(store.path(), [0xff, 0xfe, 0x00, 0x80]).unwrap();
-        assert_eq!(store.load(), (Settings::default(), LoadOutcome::Corrupt));
+        assert_eq!(store.load().unwrap(), (Settings::default(), LoadOutcome::Corrupt));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 独占时不能判为损坏且解锁后可恢复原设置() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = temp_dir("locked");
+        let store = Store::new(&dir);
+        let expected = sample();
+        store.save(&expected).unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(store.path()).unwrap();
+        assert_eq!(store.load().unwrap_err().raw_os_error(), Some(32));
+        drop(lock);
+        assert_eq!(store.load().unwrap(), (expected, LoadOutcome::Loaded));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1109,10 +1110,10 @@ mod tests {
         let store = Store::new(dir.join("nested"));
         let s = sample();
         store.save(&s).unwrap();
-        assert_eq!(store.load(), (s.clone(), LoadOutcome::Loaded));
+        assert_eq!(store.load().unwrap(), (s.clone(), LoadOutcome::Loaded));
         let s2 = Settings { view: ViewMode::Flat, page: 0, ..s };
         store.save(&s2).unwrap();
-        assert_eq!(store.load(), (s2, LoadOutcome::Loaded));
+        assert_eq!(store.load().unwrap(), (s2, LoadOutcome::Loaded));
         let names: Vec<_> =
             fs::read_dir(dir.join("nested")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         assert_eq!(names, vec![FILE_NAME.to_string()]);
@@ -1129,8 +1130,8 @@ mod tests {
         let blocked = Store::new(dir.join("blocked"));
         fs::create_dir_all(blocked.path()).unwrap();
         assert!(blocked.save(&s).is_err());
-        assert!(!blocked.tmp_path().exists());
-        assert_eq!(store.load(), (s, LoadOutcome::Loaded));
+        assert_eq!(fs::read_dir(dir.join("blocked")).unwrap().count(), 1);
+        assert_eq!(store.load().unwrap(), (s, LoadOutcome::Loaded));
         let _ = fs::remove_dir_all(&dir);
     }
 }

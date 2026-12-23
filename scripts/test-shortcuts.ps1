@@ -4,6 +4,7 @@
 #   2. Ctrl+F 在进程页、启动项页、服务页聚焦各自的搜索框；在性能页按则跳到进程页的搜索框。
 #   3. 搜索框里输入的纯数字不会切页；搜索框有焦点时按 Ctrl+数字仍可切页，且数字不会写进搜索框。
 #   4. 搜索框里输入后列表被过滤；Esc 清空搜索、恢复全部行并把焦点还给列表（三个页面各验一次）。
+#      粘贴合成的程序名、地址和长文本，验证日志脱敏（#104）。结束时还原剪贴板。
 #   5. F5 在进程页补采一次，在启动项、服务、设置页重新走进入页面时的刷新入口。
 #   6. 迷你窗口里 Ctrl+数字、Ctrl+F、F5 不生效，Esc 仍能回到完整模式。
 #   7. 在 -Out 目录保存各页面截图，供目视检查。
@@ -15,6 +16,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/clipboard.ps1"
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System;
@@ -69,6 +71,7 @@ public static class Win {
 [void][Win]::SetProcessDPIAware()
 
 $exePath = (Resolve-Path $Exe).Path
+$clipboard = Save-TestClipboard
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-shortcuts-test-$(Get-Random)"
@@ -129,6 +132,11 @@ function Type-Text($text) {
     Focus-Keys
     foreach ($c in $text.ToUpper().ToCharArray()) { [Win]::Chord([uint16][int]$c); Start-Sleep -Milliseconds 40 }
 }
+# 字母按键可能停留在中文输入法的候选框里。数字仍逐键输入，名称、地址和长文本一次粘贴。
+function Paste-Search($text) {
+    Set-Clipboard -Value $text
+    Ctrl-Key ([uint16]0x56)
+}
 function Shot($name) {
     Start-Sleep -Milliseconds 500
     $r = New-Object Win+RECT
@@ -146,8 +154,9 @@ function Shot($name) {
 $env:TML_INSTANCE_ID = "shortcuts$(Get-Random)"
 $env:TML_SETTINGS_DIR = $settingsDir
 $env:TML_LOG_DIR = $logDir
-$app = Start-Process -FilePath $exePath -ArgumentList '--allow-multiple' -PassThru
+$app = $null
 try {
+    $app = Start-Process -FilePath $exePath -ArgumentList '--allow-multiple' -PassThru
     $main = [IntPtr]::Zero
     for ($i = 0; $i -lt 100 -and $main -eq [IntPtr]::Zero; $i++) {
         Start-Sleep -Milliseconds 100
@@ -172,21 +181,27 @@ try {
 
     '=== 2. 进程页：Ctrl+F、输入、数字不切页、Esc ==='
     Expect-Log { Ctrl-Key $VK_F } '界面事件 search-focus page=0 focused=1' 'Ctrl+F 聚焦进程页搜索框'
+    $edits = Log-Count '进程页 搜索=筛选'
     Expect-No-Log { Type-Text '34' } '界面事件 page=' '搜索框里输入纯数字 3、4 不切页'
-    Check ((Log-Last '进程页 搜索="([^"]*)" 显示') -eq '34') '数字进了搜索框（过滤文字为 34）'
-    Expect-Log { Press $VK_ESC } '进程页 搜索="" 显示' 'Esc 清空搜索并刷新列表'
+    Check ((Log-Count '进程页 搜索=筛选') -eq ($edits + 2)) '两个数字都触发了筛选'
+    Expect-Log { Press $VK_ESC } '进程页 搜索=清空 显示' 'Esc 清空搜索并刷新列表'
     Check ((Log-Count '界面事件 search-focus page=0 focused=0') -ge 1) 'Esc 之后搜索框失去焦点（焦点回到列表）'
-    $all = [int](Log-Last '进程页 搜索="" 显示 (\d+) 行')
-    Expect-Log { Ctrl-Key $VK_F; Type-Text 'svchost' } '进程页 搜索="svchost" 显示' '输入 svchost 过滤进程列表'
-    $some = [int](Log-Last '进程页 搜索="svchost" 显示 (\d+) 行')
+    $all = [int](Log-Last '进程页 搜索=清空 显示 (\d+) 行')
+    Expect-Log { Ctrl-Key $VK_F; Paste-Search 'svchost' } '进程页 搜索=筛选 显示' '输入 svchost 过滤进程列表'
+    $some = [int](Log-Last '进程页 搜索=筛选 显示 (\d+) 行')
     Check ($some -ge 1 -and $some -lt $all) "过滤后行数 $some 少于全部 $all 且至少一行"
     Shot '2-进程页-搜索svchost'
+    $edits = Log-Count '进程页 搜索=筛选'
     Expect-Log { Ctrl-Key ([uint16]0x33) } '界面事件 page=3\b' '搜索框有焦点时 Ctrl+3 仍可切页'
-    Check ((Log-Count '搜索="svchost3"') -eq 0) 'Ctrl+3 没有把 3 写进搜索框'
+    Check ((Log-Count '进程页 搜索=筛选') -eq $edits) 'Ctrl+3 没有把 3 写进搜索框'
     Ctrl-Key ([uint16]0x31)
     Check (WaitUntil { (Log-Last '界面事件 page=(\d)') -eq '0' } 3) '回到进程页'
-    Ctrl-Key $VK_F; Press $VK_ESC   # 清掉进程页残留的 svchost 过滤
-    Check ((Log-Last '进程页 搜索="([^"]*)" 显示') -eq '') '进程页搜索已清空'
+    Expect-Log { Ctrl-Key $VK_F; Press $VK_ESC } '进程页 搜索=清空 显示' '进程页搜索已清空'
+    foreach ($query in 'zztmlprivate.exe', '192.0.2.37', ('脱敏测试Ψabc長' * 1800)) {
+        Expect-Log { Ctrl-Key $VK_F; Paste-Search $query } '进程页 搜索=筛选 显示 0 行' '粘贴测试输入，匹配 0 行'
+        Expect-Log { Press ([uint16]0x08) } '进程页 搜索=筛选 显示 0 行' '退格修改后重新筛选'
+        Expect-Log { Press $VK_ESC } '进程页 搜索=清空 显示 [1-9]' '清空后恢复进程列表'
+    }
 
     '=== 3. 性能页按 Ctrl+F 跳到进程页搜索框 ==='
     Ctrl-Key ([uint16]0x32)
@@ -202,16 +217,16 @@ try {
     Expect-Log { Ctrl-Key $VK_F } '界面事件 search-focus page=3 focused=1' 'Ctrl+F 聚焦启动项页搜索框'
     Expect-No-Log { Type-Text '12' } '界面事件 page=' '启动项搜索框里输入数字不切页'
     Press $VK_ESC
-    Expect-Log { Ctrl-Key $VK_F; Type-Text 'zzzzzz' } '启动项页 搜索="zzzzzz" 显示 0/' '输入不存在的名字：启动项页被过滤为 0 行'
-    $total = [int](Log-Last '启动项页 搜索="zzzzzz" 显示 0/(\d+)')
+    Expect-Log { Ctrl-Key $VK_F; Paste-Search 'zzzzzz' } '启动项页 搜索=筛选 显示 0/' '输入不存在的名字：启动项页被过滤为 0 行'
+    $total = [int](Log-Last '启动项页 搜索=筛选 显示 0/(\d+)')
     Shot '4-启动项页-搜索无结果'
-    Expect-Log { Press $VK_ESC } '启动项页 搜索="" 显示' 'Esc 清空启动项搜索'
+    Expect-Log { Press $VK_ESC } '启动项页 搜索=清空 显示' 'Esc 清空启动项搜索'
     if ($total -gt 0) {
-        Check ((Log-Last '启动项页 搜索="" 显示 (\d+)/') -eq "$total") "清空后恢复全部 $total 个启动项"
+        Check ((Log-Last '启动项页 搜索=清空 显示 (\d+)/') -eq "$total") "清空后恢复全部 $total 个启动项"
         $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
         $name = if ($run) { ($run.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | Select-Object -First 1).Name } else { $null }
         if ($name -and $name -match '^[A-Za-z0-9]+$') {
-            Expect-Log { Ctrl-Key $VK_F; Type-Text $name } "(?i)启动项页 搜索=`"$name`" 显示 [1-9]" "输入已有启动项 $name：至少匹配一行"
+            Expect-Log { Ctrl-Key $VK_F; Paste-Search $name } '启动项页 搜索=筛选 显示 [1-9]' '输入已有启动项名称，至少匹配一行'
             Shot '4-启动项页-搜索命中'
             Press $VK_ESC
         } else { '  跳过：HKCU Run 里没有纯字母数字名称的启动项，不做命中检查' }
@@ -224,13 +239,14 @@ try {
     Expect-Log { Ctrl-Key $VK_F } '界面事件 search-focus page=4 focused=1' 'Ctrl+F 聚焦服务页搜索框'
     Expect-No-Log { Type-Text '45' } '界面事件 page=' '服务搜索框里输入数字不切页'
     Press $VK_ESC
-    Expect-Log { Ctrl-Key $VK_F; Type-Text 'rpcss' } '服务页 搜索="rpcss" 显示' '输入 rpcss 过滤服务'
-    $m = [regex]::Matches((Log-Text), '服务页 搜索="rpcss" 显示 (\d+)/(\d+)'); $last = $m[$m.Count - 1]
+    Expect-Log { Ctrl-Key $VK_F; Paste-Search 'rpcss' } '服务页 搜索=筛选 显示' '输入 rpcss 过滤服务'
+    $m = [regex]::Matches((Log-Text), '服务页 搜索=筛选 显示 (\d+)/(\d+)'); $last = $m[$m.Count - 1]
     $shown = [int]$last.Groups[1].Value; $svcTotal = [int]$last.Groups[2].Value
     Check ($shown -ge 1 -and $shown -lt $svcTotal) "过滤后 $shown 个服务（共 $svcTotal），至少含 RpcSs"
     Shot '5-服务页-搜索rpcss'
-    Expect-Log { Press $VK_ESC } '服务页 搜索="" 显示' 'Esc 清空服务搜索'
-    Check ((Log-Last '服务页 搜索="" 显示 (\d+)/') -eq "$svcTotal") "清空后恢复全部 $svcTotal 个服务"
+    Expect-Log { Press $VK_ESC } '服务页 搜索=清空 显示' 'Esc 清空服务搜索'
+    Check ((Log-Last '服务页 搜索=清空 显示 (\d+)/') -eq "$svcTotal") "清空后恢复全部 $svcTotal 个服务"
+    Check ((Log-Text) -notmatch 'zztml|192\.0\.2\.|脱敏测试|Ψabc長|svchost|zzzzzz|rpcss') '日志不含三个页面的搜索词或测试标记片段'
 
     '=== 6. F5 ==='
     Expect-Log { Press $VK_F5 } '服务页 重新枚举' '服务页 F5：重新枚举（与进入页面同一入口）'
@@ -275,12 +291,16 @@ try {
     Check ($app.HasExited -eq $false) '整个过程应用没有崩溃'
 }
 finally {
-    if ($failures.Count -gt 0) {
-        '--- 失败时的相关日志 ---'
-        (Log-Text) -split "`r?`n" | Where-Object { $_ -match '界面事件|搜索|重新枚举|F5|迷你|回到完整' } | Select-Object -Last 80
+    try {
+        if ($app -and -not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(3000) }
+        if ($failures.Count -gt 0) {
+            '--- 失败时的相关日志 ---'
+            (Log-Text) -split "`r?`n" | Where-Object { $_ -match '界面事件|重新枚举|F5|迷你|回到完整' } | Select-Object -Last 80
+        }
+    } finally {
+        Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        Restore-TestClipboard $clipboard
     }
-    if (-not $app.HasExited) { $app.Kill(); [void]$app.WaitForExit(3000) }
-    Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 }
 
 if ($failures.Count -gt 0) { "失败 $($failures.Count) 项："; $failures | ForEach-Object { "  - $_" }; exit 1 }

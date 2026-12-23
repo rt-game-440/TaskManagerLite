@@ -186,6 +186,8 @@ impl Controller {
             .is_some_and(|(key, _, critical)| *critical || tml_core::eco_protected_pid(key.pid, std::process::id()));
         let eco = eco_menu(tml_core::eco_supported(), protected, &state);
         let menu = ui.global::<ProcessMenu>();
+        // 菜单弹出时已按 PID 和创建时间核对过目标，即使暂停刷新也不能操作旧实例。
+        menu.set_can_end_tree(state.is_ok() && !self.end_tree.busy.get());
         menu.set_eco_visible(eco.visible);
         menu.set_can_eco(eco.enabled);
         menu.set_eco_checked(eco.checked);

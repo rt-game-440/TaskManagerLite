@@ -79,6 +79,7 @@ component ConfirmDialog inherits Rectangle {
     in property <string> name;
     in property <int> descendants;
     in property <bool> includes-critical;
+    in property <string> tree-change;
     in property <bool> eco-on;
     callback accepted();
     callback cancelled();
@@ -130,10 +131,18 @@ component ConfirmDialog inherits Rectangle {
                     : root.kind == 3
                     ? @tr("导出的 CSV 将包含“{0}”。这些内容可能带有密码、令牌或个人信息，请把文件保存在安全的位置，分享给别人之前先检查。", root.name)
                     : root.kind == 2
-                    ? @tr("将结束 {0} 及其 {1} 个后代进程，未保存的数据会丢失。", root.name, root.descendants)
+                    ? (root.descendants == 0
+                        ? @tr("将只结束 {0}，未保存的数据会丢失。", root.name)
+                        : @tr("将结束 {0} 及其 {1} 个后代进程，未保存的数据会丢失。", root.name, root.descendants))
                     : @tr("{0} 是关键进程，结束它可能导致系统崩溃或注销。", root.name);
                 wrap: word-wrap;
                 color: Palette.foreground;
+            }
+
+            if root.kind == 2 && root.tree-change != "": Text {
+                text: root.tree-change;
+                wrap: word-wrap;
+                color: Theme.danger;
             }
 
             if root.kind == 2 && root.includes-critical: Text {
@@ -160,6 +169,56 @@ component ConfirmDialog inherits Rectangle {
                         root.accepted();
                     }
                 }
+            }
+        }
+    }
+}
+
+export enum SettingsReadIssue { unreadable, busy, invalid, missing }
+
+// 仅在启动时无法读取已有设置时出现。读到有效设置后自动进入主窗口。
+export component SettingsRecovery inherits Window {
+    title: @tr("{0} · 任务管理器 Lite", heading.text);
+    icon: @image-url("../../../assets/logo.png");
+    width: 440px;
+    default-font-family: "Microsoft YaHei UI";
+    default-font-size: 13px;
+    background: Theme.surface;
+    in property <SettingsReadIssue> issue;
+    in property <int> error-code;
+    in property <bool> retrying: true;
+    callback use-temporary();
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 12px;
+        heading := Text {
+            text: root.issue == SettingsReadIssue.busy ? @tr("设置文件正被其他程序占用")
+                : root.issue == SettingsReadIssue.invalid ? @tr("设置文件内容无效")
+                : root.issue == SettingsReadIssue.missing ? @tr("找不到设置文件")
+                : @tr("暂时无法读取设置");
+            wrap: word-wrap;
+            font-size: 18px;
+            font-weight: 600;
+            color: Palette.foreground;
+        }
+        Text {
+            text: root.retrying
+                ? @tr("正在自动重试。临时使用默认设置时，不保存更改和运行历史。")
+                : @tr("无法自动重试。请稍后重新启动，或先使用默认设置。本次更改和运行历史不会保存。");
+            wrap: word-wrap;
+            color: Palette.foreground;
+        }
+        HorizontalLayout {
+            alignment: space-between;
+            Text {
+                text: root.error-code == 0 ? "" : @tr("错误码 {0}", root.error-code);
+                color: Theme.subtle-text;
+                vertical-alignment: center;
+            }
+            Button {
+                text: @tr("使用临时设置");
+                clicked => { root.use-temporary(); }
             }
         }
     }
@@ -217,6 +276,7 @@ export component AppWindow inherits Window {
     in property <string> confirm-name;
     in property <int> confirm-descendants;
     in property <bool> confirm-critical;
+    in property <string> confirm-tree-change;
     in property <bool> confirm-eco-on;
 
     callback select(int);
@@ -937,7 +997,7 @@ export component AppWindow inherits Window {
                         vertical-alignment: center;
                         overflow: elide;
                         font-size: 12px;
-                        color: root.status-kind == 1 || (root.status-kind >= 6 && root.status-kind <= 15) ? Theme.subtle-text : Theme.danger;
+                        color: root.status-kind == 1 || (root.status-kind >= 6 && root.status-kind <= 16) ? Theme.subtle-text : Theme.danger;
                         text: root.status-kind == 1 ? @tr("已结束 {0}", root.status-arg)
                             : root.status-kind == 2 ? @tr("没有权限结束 {0}，可以以管理员身份重启后再试", root.status-arg)
                             : root.status-kind == 3 ? @tr("{0} 已经退出", root.status-arg)
@@ -953,6 +1013,7 @@ export component AppWindow inherits Window {
                             : root.status-kind == 13 ? @tr("挂起 / 恢复：{0}", root.status-arg)
                             : root.status-kind == 14 ? @tr("窗口：{0}", root.status-arg)
                             : root.status-kind == 15 ? @tr("正在创建 {0} 的转储…", root.status-arg)
+                            : root.status-kind == 16 || root.status-kind == 17 ? root.status-arg
                             : "";
                     }
 
@@ -996,6 +1057,7 @@ export component AppWindow inherits Window {
         name: root.confirm-name;
         descendants: root.confirm-descendants;
         includes-critical: root.confirm-critical;
+        tree-change: root.confirm-tree-change;
         eco-on: root.confirm-eco-on;
         accepted => {
             root.confirm-accepted();

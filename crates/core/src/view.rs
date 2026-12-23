@@ -112,18 +112,21 @@ impl ViewRow {
 /// 父进程在快照中的下标。只有父进程早于子进程创建，才算真正的父子关系；
 /// 否则子进程是孤儿进程。
 pub fn parent_index(snapshot: &ProcessSnapshot) -> Vec<Option<usize>> {
-    let by_pid: HashMap<u32, usize> =
-        snapshot.processes.iter().enumerate().filter(|(_, p)| !p.exited).map(|(i, p)| (p.key.pid, i)).collect();
-    snapshot
-        .processes
-        .iter()
-        .map(|p| {
-            if p.exited { return None; }
-            let &pi = by_pid.get(&p.parent_pid)?;
-            let parent = &snapshot.processes[pi];
-            (parent.key.pid != p.key.pid && parent.key.create_time < p.key.create_time).then_some(pi)
-        })
-        .collect()
+    parent_indices(snapshot.processes.iter().map(|p| (!p.exited).then_some((p.key, p.parent_pid))))
+}
+
+/// 列表快照和执行前的实时查询共用同一套父子判定。已退出行占位但不参与父链。
+pub(crate) fn parent_indices(
+    rows: impl Iterator<Item = Option<(ProcessKey, u32)>> + Clone,
+) -> Vec<Option<usize>> {
+    let by_pid: HashMap<_, _> = rows.clone().enumerate()
+        .filter_map(|(i, row)| row.map(|(key, _)| (key.pid, (i, key.create_time))))
+        .collect();
+    rows.map(|row| {
+        let (key, parent_pid) = row?;
+        let &(i, created) = by_pid.get(&parent_pid)?;
+        (parent_pid != key.pid && created < key.create_time).then_some(i)
+    }).collect()
 }
 
 fn children_of(parents: &[Option<usize>]) -> Vec<Vec<usize>> {
@@ -382,13 +385,17 @@ pub fn tree_from(snapshot: &ProcessSnapshot, root: ProcessKey) -> Vec<ProcessKey
     let Some(root_i) = procs.iter().position(|p| !p.exited && p.key == root) else {
         return Vec::new();
     };
-    let children = children_of(&parent_index(snapshot));
+    postorder(&parent_index(snapshot), root_i).into_iter().map(|i| procs[i].key).collect()
+}
+
+pub(crate) fn postorder(parents: &[Option<usize>], root_i: usize) -> Vec<usize> {
+    let children = children_of(parents);
     let mut out = Vec::new();
     // 用显式栈做后序遍历，避免极深进程链导致栈溢出。
     let mut stack = vec![(root_i, false)];
     while let Some((i, visited)) = stack.pop() {
         if visited {
-            out.push(procs[i].key);
+            out.push(i);
         } else {
             stack.push((i, true));
             stack.extend(children[i].iter().map(|&c| (c, false)));

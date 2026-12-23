@@ -76,10 +76,31 @@ function Window-State($app) {
 
 function Scale($app) { [Win]::GetDpiForWindow($app.Handle) / 96.0 }
 
+function Click-Client($app, $x, $y) {
+    $s = Scale $app
+    $lp = [IntPtr]((([int]($y * $s)) -shl 16) -bor [int]($x * $s))
+    [void][Win]::PostMessage($app.Handle, 0x0200, [IntPtr]::Zero, $lp)
+    [void][Win]::PostMessage($app.Handle, 0x0201, [IntPtr]1, $lp)
+    [void][Win]::PostMessage($app.Handle, 0x0202, [IntPtr]::Zero, $lp)
+    Start-Sleep -Milliseconds 500
+}
+
 # 客户区物理大小应约等于逻辑尺寸 × 缩放（允许 2 像素的取整误差）。
 function Near-Size($app, $w, $logicalW, $logicalH) {
     $s = Scale $app
     [math]::Abs($w.W - $logicalW * $s) -le 2 -and [math]::Abs($w.H - $logicalH * $s) -le 2
+}
+
+function Wait-SettingsWindow($app, [scriptblock]$ready) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    do {
+        Start-Sleep -Milliseconds 100
+        $app.Process.Refresh()
+        if ($app.Process.HasExited) { return $false }
+        $app.Handle = $app.Process.MainWindowHandle
+        if ($app.Handle -ne [IntPtr]::Zero -and (& $ready)) { return $true }
+    } while ([DateTime]::UtcNow -lt $deadline)
+    return $false
 }
 
 function New-Dir($name) { $d = Join-Path $root $name; New-Item -ItemType Directory -Force $d | Out-Null; $d }
@@ -109,6 +130,7 @@ try {
     Close-App $app
     $log = Get-ChildItem $logDir -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Raw
     Check ($log -match '设置 Some\(Loaded\)') '日志显示设置已读取'
+    Check ($log -match '设置已保存' -and !$log.Contains((Split-Path $root -Leaf))) '日志保留保存结果，不含设置目录标记'
     Check ($log -notmatch '设置中的资源') '性能页资源 id 在启动时恢复成功'
     $s = Get-Content $settingsFile -Raw | ConvertFrom-Json
     Check ($s.window.x -eq 120 -and $s.window.y -eq 90 -and [math]::Abs($s.window.width - 800) -lt 1.5 -and [math]::Abs($s.window.height - 560) -lt 1.5) "写回的窗口位置与逻辑大小一致（$($s.window.width)x$($s.window.height)）"
@@ -120,6 +142,64 @@ try {
     Check ($s.columns.pid -eq 90 -and $s.columns.cpu -eq 64 -and $s.columns.memory -eq 140 -and $s.columns.disk -eq 200) '列宽一致'
     Check ($s.future_field.keep.Count -eq 3) '未知字段被保留'
     Check (@(Get-ChildItem $dir -Filter *.tmp).Count -eq 0) "没有残留临时文件"
+
+    '== 1b. 启动时文件被独占，解锁后自动恢复，期间退出不改原件 =='
+    $lockedDir = New-Dir 'locked'
+    $lockedFile = Join-Path $lockedDir 'settings.json'
+    $original = '{"window":{"x":100,"y":90,"width":810,"height":540},"page":1,"interval_index":2,"view":"tree","theme":"dark","run_history":["tml-history-marker"],"future":{"keep":42}}'
+    [IO.File]::WriteAllText($lockedFile, $original)
+    $lock = [IO.File]::Open($lockedFile, 'Open', 'ReadWrite', 'None')
+    try {
+        $app = Start-App $lockedDir
+        Close-App $app
+        $app = Start-App $lockedDir
+    } finally { $lock.Dispose() }
+    Check ([IO.File]::ReadAllText($lockedFile) -ceq $original) '未成功读取时保留原文件'
+    Check (Wait-SettingsWindow $app { Near-Size $app (Window-State $app) 810 540 }) '同一实例在解锁后恢复原窗口大小'
+    Close-App $app
+    $log = Get-ChildItem $logDir -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Raw
+    Check ($log -match '设置读取失败 .*32' -and $log -match '设置重试读取成功' -and $log -notmatch 'Corrupt') '独占错误与损坏区分，重试成功'
+    Check (!$log.Contains((Split-Path $root -Leaf)) -and !$log.Contains('tml-history-marker')) '读取失败和恢复时日志没有目录和历史标记'
+    $app = Start-App $lockedDir
+    $before = (Get-FileHash $lockedFile).Hash
+    $lock = [IO.File]::Open($lockedFile, 'Open', 'Read', 'Read')
+    try { Close-App $app } finally { $lock.Dispose() }
+    Check ((Get-FileHash $lockedFile).Hash -eq $before) '保存被阻止时原文件哈希不变'
+    $log = Get-ChildItem $logDir -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Raw
+    Check ($log -match '设置保存失败 .*错误码=' -and !$log.Contains((Split-Path $root -Leaf))) '保存失败只记错误，不含目录标记'
+    $saved = Get-Content $lockedFile -Raw | ConvertFrom-Json
+    Check ($saved.page -eq 1 -and $saved.interval_index -eq 2 -and $saved.view -eq 'tree' -and $saved.theme -eq 'dark' -and
+        $saved.run_history[0] -eq 'tml-history-marker' -and $saved.future.keep -eq 42) '页面、间隔、视图、主题、运行历史和未知字段均保留'
+    Check (@(Get-ChildItem $lockedDir -Filter *.tmp).Count -eq 0) '保存失败没有残留临时文件'
+
+    '== 1c. 选择临时设置后即使解锁也不能写回 =='
+    $lock = [IO.File]::Open($lockedFile, 'Open', 'ReadWrite', 'None')
+    try {
+        $app = Start-App $lockedDir
+        $prompt = Window-State $app
+        Click-Client $app ($prompt.W / (Scale $app) - 68) ($prompt.H / (Scale $app) - 39)
+    } finally { $lock.Dispose() }
+    Check (Wait-SettingsWindow $app { (Window-State $app).W -gt 500 * (Scale $app) }) '临时模式可以进入主窗口'
+    Close-App $app
+    $log = Get-ChildItem $logDir -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Raw
+    Check ($log -match '使用临时设置，本次不保存' -and $log -notmatch '设置已保存') '选择临时模式后禁用写回'
+    Check ((Get-FileHash $lockedFile).Hash -eq $before) '以临时模式正常退出时保留原文件'
+
+    '== 1d. 解除占用后内容不完整或文件暂时消失，继续等有效设置 =='
+    [IO.File]::WriteAllText($lockedFile, '{"window":')
+    $lock = [IO.File]::Open($lockedFile, 'Open', 'ReadWrite', 'None')
+    try {
+        $app = Start-App $lockedDir @('--lang', 'zh')
+        Check ($app.Process.MainWindowTitle -like '*设置文件正被其他程序占用*') '明确提示文件被占用'
+    } finally { $lock.Dispose() }
+    try {
+        Check (Wait-SettingsWindow $app { $app.Process.MainWindowTitle -like '*设置文件内容无效*' }) '解锁后提示内容无效'
+        Check ([IO.File]::ReadAllText($lockedFile) -ceq '{"window":') '不覆盖尚未写完的设置'
+        Remove-Item -LiteralPath $lockedFile
+        Check (Wait-SettingsWindow $app { $app.Process.MainWindowTitle -like '*找不到设置文件*' }) '等待期间文件被移走时更新提示'
+        [IO.File]::WriteAllText($lockedFile, $original)
+        Check (Wait-SettingsWindow $app { Near-Size $app (Window-State $app) 810 540 }) '有效文件恢复后自动进入原窗口'
+    } finally { Close-App $app }
 
     '== 2. 窗口被移动后退出，新位置被保存 =='
     $app = Start-App $dir
@@ -211,25 +291,17 @@ try {
     Check ((Get-Item $settingsFile).Length -lt 4096) '退出后已写回正常大小的设置'
     Check (@(Get-ChildItem $dir -Filter *.tmp).Count -eq 0) '没有残留临时文件'
 
-    '== 5g. 窗口置顶：按设置恢复，点击图钉切换，退出时写回 =='
+    '== 5g. 窗口置顶：按设置恢复，在设置页切换，退出时写回 =='
     $dir = New-Dir 'pin'
     $settingsFile = Join-Path $dir 'settings.json'
-    # 进程页、760 宽：侧边栏只有图标，提权按钮（未提权时）收成 32px 图标；从右往左依次是提权按钮、图钉。
-    '{ "window": { "x": 140, "y": 110, "width": 760, "height": 560, "maximized": false }, "page": 0, "always_on_top": true }' | Set-Content -Encoding utf8 $settingsFile
+    '{ "window": { "x": 40, "y": 40, "width": 1080, "height": 700 }, "page": 0, "language": "zh", "always_on_top": true }' | Set-Content -Encoding utf8 $settingsFile
     $topmost = { param($a) ([Win]::GetWindowLong($a.Handle, -20) -band 0x8) -ne 0 } # GWL_EXSTYLE, WS_EX_TOPMOST
     $app = Start-App $dir
     Check (& $topmost $app) '设置 always_on_top = true 时窗口置顶'
-    $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    $s = Scale $app
-    $w = Window-State $app
-    $px = [int]($w.W - ($(if ($elevated) { 12 + 16 } else { 12 + 40 + 16 }) * $s))
-    $py = [int](28 * $s)
-    $lp = [IntPtr](($py -shl 16) -bor $px)
-    [void][Win]::PostMessage($app.Handle, 0x0200, [IntPtr]::Zero, $lp) # WM_MOUSEMOVE
-    [void][Win]::PostMessage($app.Handle, 0x0201, [IntPtr]1, $lp)      # WM_LBUTTONDOWN
-    [void][Win]::PostMessage($app.Handle, 0x0202, [IntPtr]::Zero, $lp) # WM_LBUTTONUP
-    Start-Sleep -Milliseconds 500
-    Check (-not (& $topmost $app)) '点击图钉后取消置顶'
+    # 侧边栏底部的“设置”，然后点击“外观”卡片里的“窗口置顶”。
+    Click-Client $app 24 647
+    Click-Client $app 944 490
+    Check (-not (& $topmost $app)) '关闭设置页的窗口置顶开关后取消置顶'
     Close-App $app
     Check ((Get-Content $settingsFile -Raw | ConvertFrom-Json).always_on_top -eq $false) '退出时写回 always_on_top = false'
     $app = Start-App $dir

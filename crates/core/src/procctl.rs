@@ -16,7 +16,7 @@ use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, H
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::System::Threading::{
-    ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, GetActiveProcessorCount, GetExitCodeProcess,
+    ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, GetActiveProcessorCount,
     GetPriorityClass, GetProcessAffinityMask, HIGH_PRIORITY_CLASS,
     IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_ACCESS_RIGHTS, PROCESS_CREATION_FLAGS,
     PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
@@ -25,7 +25,7 @@ use windows::Win32::System::Threading::{
     SetProcessInformation,
 };
 
-use crate::control::{OwnedHandle, create_time, open};
+use crate::control::{EndError, OwnedHandle, live_handle, open};
 use crate::error::SystemError;
 use crate::snapshot::ProcessKey;
 
@@ -231,21 +231,11 @@ pub(crate) fn open_checked(
     if key.pid == 0 {
         return Err(ProcessControlError::AccessDenied);
     }
-    let h = match open(key.pid, access) {
-        Ok(h) => h,
-        Err(e) if e.code() == ERROR_INVALID_PARAMETER.to_hresult() => {
-            return Err(ProcessControlError::Gone);
-        }
-        Err(e) => return Err(classify(&e)),
-    };
-    // 已退出但仍被别处引用的进程对象照样能打开、能“设置”成功，所以还要确认进程仍在运行。
-    const STILL_ACTIVE: u32 = 259;
-    let mut code = 0u32;
-    let running = unsafe { GetExitCodeProcess(h.raw(), &mut code) }.is_ok() && code == STILL_ACTIVE;
-    if create_time(&h) != Some(key.create_time) || !running {
-        return Err(ProcessControlError::Gone);
-    }
-    Ok(h)
+    live_handle(key, access).map_err(|e| match e {
+        EndError::Gone => ProcessControlError::Gone,
+        EndError::AccessDenied => ProcessControlError::AccessDenied,
+        EndError::Other(error) => ProcessControlError::System(error),
+    })
 }
 
 fn read_priority(h: &OwnedHandle) -> Option<PriorityClass> {
@@ -622,6 +612,7 @@ pub(crate) fn apply_eco_modes(processes: &mut [crate::snapshot::Process]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control::create_time;
     use crate::nt::ProcessQuery;
     use std::os::windows::process::CommandExt;
     use std::process::{Child, Command, Stdio};
@@ -657,6 +648,20 @@ mod tests {
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
+    }
+
+    #[test]
+    fn exit_code_259_does_not_keep_the_process_menu_enabled() {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::System::Threading::TerminateProcess;
+
+        let mut child = Victim::spawn();
+        let key = child.key();
+        // 保留子进程句柄，让退出后的进程对象仍能被打开。
+        unsafe { TerminateProcess(HANDLE(child.0.as_raw_handle()), 259) }.unwrap();
+        assert_eq!(child.0.wait().unwrap().code(), Some(259));
+        assert_eq!(control_state(key), Err(ProcessControlError::Gone));
+        assert_eq!(crate::end_process(key), Err(crate::EndError::Gone));
     }
 
     #[test]

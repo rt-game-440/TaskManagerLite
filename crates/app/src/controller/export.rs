@@ -467,41 +467,47 @@ impl Controller {
 
     /// 自动化验收入口：`--export-csv process=<路径>` 或 `performance=<路径>`。
     /// 窗口移到屏幕外，等采样与静态信息就绪后不弹对话框、不提示敏感列，直接写到给定路径，随后退出。
-    pub fn queue_export(self: &Rc<Self>, spec: &str) {
+    pub fn queue_export(self: &Rc<Self>, spec: String) -> Rc<Cell<bool>> {
         if let Some(ui) = self.ui.upgrade() {
             ui.window().set_position(slint::PhysicalPosition::new(-6000, -6000));
         }
-        let spec = spec.to_owned();
+        let success = Rc::new(Cell::new(false));
+        let result = success.clone();
         let weak = Rc::downgrade(self);
         slint::Timer::single_shot(Duration::from_secs(5), move || {
             if let Some(c) = weak.upgrade() {
-                c.run_export_hook(&spec);
+                result.set(c.run_export_hook(&spec));
             }
             let _ = slint::quit_event_loop();
         });
+        success
     }
 
-    fn run_export_hook(&self, spec: &str) {
+    fn run_export_hook(&self, spec: &str) -> bool {
         let (kind, path) = spec.split_once('=').unwrap_or((spec, ""));
         let (kind, rows) = match kind {
             "process" => (ExportKind::Process, self.process_export_rows().map(|(rows, _)| rows)),
             "performance" => (ExportKind::Performance, self.performance_export_rows()),
-            other => {
-                self.log.borrow_mut().line(format!("导出 未知的测试参数 {other}"));
-                return;
+            _ => {
+                self.log.borrow_mut().line("导出 未知的测试参数");
+                return false;
             }
         };
         let rows = match rows {
             Ok(rows) => rows,
-            Err(e) => return self.export_failed(e),
+            Err(e) => {
+                self.export_failed(e);
+                return false;
+            }
         };
         let path = PathBuf::from(path);
         let outcome = match tml_core::csv::write_file(&path, &rows) {
             Ok(()) => Outcome::Saved(path),
             Err(e) => Outcome::Failed(path, e),
         };
-        self.export.busy.set(true);
+        let saved = matches!(outcome, Outcome::Saved(_));
         self.finish_export(kind, shape(&rows), outcome);
+        saved
     }
 }
 

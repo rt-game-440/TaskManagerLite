@@ -37,12 +37,12 @@ impl Controller {
             if let Some(c) = weak.upgrade() {
                 c.show_startup(None);
                 if let Some(ui) = c.ui.upgrade() {
-                    c.log.borrow_mut().line(format!(
-                        "启动项页 搜索={:?} 显示 {}/{}",
-                        ui.global::<StartupData>().get_filter().as_str(),
+                    c.log.borrow_mut().search(
+                        "启动项页",
+                        ui.global::<StartupData>().get_filter().is_empty(),
                         c.startup_entries.borrow().len(),
-                        c.startup_all.borrow().len()
-                    ));
+                        Some(c.startup_all.borrow().len()),
+                    );
                 }
             }
         });

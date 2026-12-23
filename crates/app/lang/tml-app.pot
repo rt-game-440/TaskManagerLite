@@ -36,7 +36,7 @@ msgstr ""
 msgid "CPU"
 msgstr ""
 
-#: ui/app.slint:887
+#: ui/app.slint:974
 msgid "CPU {0}"
 msgstr ""
 
@@ -44,7 +44,7 @@ msgstr ""
 msgid "CPU {}"
 msgstr ""
 
-#: ui/process-details-window.slint:141
+#: ui/process-details-window.slint:154
 msgid "CPU 时间"
 msgstr ""
 
@@ -56,11 +56,15 @@ msgstr ""
 msgid "PID"
 msgstr ""
 
-#: ui/app.slint:916
+#: ui/app.slint:181
+msgid "{0} · 任务管理器 Lite"
+msgstr ""
+
+#: ui/app.slint:1003
 msgid "{0} 已经退出"
 msgstr ""
 
-#: ui/app.slint:134
+#: ui/app.slint:137
 msgid "{0} 是关键进程，结束它可能导致系统崩溃或注销。"
 msgstr ""
 
@@ -68,7 +72,7 @@ msgstr ""
 msgid "{} (PID {}) 允许运行在以下逻辑处理器上。"
 msgstr ""
 
-#: ui/process-details-window.slint:143
+#: ui/process-details-window.slint:156
 msgid "上下文切换"
 msgstr ""
 
@@ -92,11 +96,11 @@ msgstr ""
 msgid "仅进程页，复制为制表符分隔的文字；搜索框里按下则复制所选文字。"
 msgstr ""
 
-#: ui/app.slint:157
+#: ui/app.slint:166
 msgid "仍然退出"
 msgstr ""
 
-#: ui/app.slint:105
+#: ui/app.slint:106
 msgid "仍然退出？"
 msgstr ""
 
@@ -104,24 +108,28 @@ msgstr ""
 msgid "以管理员权限创建此任务"
 msgstr ""
 
-#: ui/process-details-window.slint:83 ui/settings-page.slint:215
+#: ui/process-details-window.slint:96 ui/settings-page.slint:215
 msgid "以管理员身份重启"
 msgstr ""
 
-#: ui/app.slint:169 ui/mini-window.slint:15
+#: ui/app.slint:228 ui/mini-window.slint:15
 msgid "任务管理器 Lite"
 msgstr ""
 
-#: ui/process-details-window.slint:139
+#: ui/process-details-window.slint:152
 msgid "优先级"
 msgstr ""
 
-#: ui/process-page.slint:434
+#: ui/process-page.slint:441
 msgid "低"
 msgstr ""
 
-#: ui/process-page.slint:424
+#: ui/process-page.slint:431
 msgid "低于正常"
+msgstr ""
+
+#: ui/app.slint:220
+msgid "使用临时设置"
 msgstr ""
 
 #: ui/run-task.slint:81
@@ -132,7 +140,7 @@ msgstr ""
 msgid "依次为进程、性能、启动项、服务、连接、设置。"
 msgstr ""
 
-#: ui/services-page.slint:182
+#: ui/services-page.slint:193
 msgid "停止"
 msgstr ""
 
@@ -144,7 +152,7 @@ msgstr ""
 msgid "全选"
 msgstr ""
 
-#: ui/process-details-window.slint:178
+#: ui/process-details-window.slint:191
 msgid "公司"
 msgstr ""
 
@@ -152,11 +160,11 @@ msgstr ""
 msgid "共享显存"
 msgstr ""
 
-#: ui/process-page.slint:651
+#: ui/process-page.slint:668
 msgid "关键"
 msgstr ""
 
-#: ui/process-page.slint:316
+#: ui/process-page.slint:326
 msgid "关键进程"
 msgstr ""
 
@@ -164,11 +172,11 @@ msgstr ""
 msgid "关键进程为红色，已提权为橙色，系统账户为紫色，承载服务为蓝色。后三种依赖已读到的账户、权限与服务信息：显示对应的“详细信息”列后才有数据。"
 msgstr ""
 
-#: ui/app.slint:157
+#: ui/app.slint:166
 msgid "关闭"
 msgstr ""
 
-#: ui/app.slint:105
+#: ui/app.slint:106
 msgid "关闭效率模式？"
 msgstr ""
 
@@ -176,7 +184,7 @@ msgstr ""
 msgid "关闭时最小化到托盘"
 msgstr ""
 
-#: ui/app.slint:140
+#: ui/app.slint:149
 msgid "其中包含关键进程，结束后系统可能崩溃或注销。"
 msgstr ""
 
@@ -184,15 +192,15 @@ msgstr ""
 msgid "内存"
 msgstr ""
 
-#: ui/app.slint:894
+#: ui/app.slint:981
 msgid "内存 {0}"
 msgstr ""
 
-#: ui/memory-detail.slint:63
+#: ui/memory-detail.slint:87
 msgid "内存组合"
 msgstr ""
 
-#: ui/app.slint:705
+#: ui/app.slint:792
 msgid "分组"
 msgstr ""
 
@@ -200,11 +208,11 @@ msgstr ""
 msgid "切换页面"
 msgstr ""
 
-#: ui/app.slint:157
+#: ui/app.slint:166
 msgid "创建"
 msgstr ""
 
-#: ui/app.slint:105
+#: ui/app.slint:106
 msgid "创建完整转储？"
 msgstr ""
 
@@ -212,11 +220,11 @@ msgstr ""
 msgid "刷新间隔"
 msgstr ""
 
-#: ui/connections-page.slint:42
+#: ui/connections-page.slint:45
 msgid "协议"
 msgstr ""
 
-#: ui/startup-page.slint:40
+#: ui/startup-page.slint:43
 msgid "发布者"
 msgstr ""
 
@@ -224,19 +232,19 @@ msgstr ""
 msgid "发布页面"
 msgstr ""
 
-#: ui/affinity.slint:182 ui/app.slint:150 ui/run-task.slint:164
+#: ui/affinity.slint:182 ui/app.slint:159 ui/run-task.slint:164
 msgid "取消"
 msgstr ""
 
-#: ui/process-details-window.slint:66
+#: ui/process-details-window.slint:79
 msgid "句柄"
 msgstr ""
 
-#: ui/process-details-window.slint:109
+#: ui/process-details-window.slint:122
 msgid "句柄值"
 msgstr ""
 
-#: ui/process-details-window.slint:108 ui/process-details-window.slint:173 ui/process-page.slint:14
+#: ui/process-details-window.slint:121 ui/process-details-window.slint:186 ui/process-page.slint:14
 msgid "名称"
 msgstr ""
 
@@ -244,19 +252,19 @@ msgstr ""
 msgid "后台继续采样"
 msgstr ""
 
-#: ui/services-page.slint:177
+#: ui/services-page.slint:188
 msgid "启动"
 msgstr ""
 
-#: ui/services-page.slint:35 ui/services-page.slint:105
+#: ui/services-page.slint:38 ui/services-page.slint:108
 msgid "启动类型"
 msgstr ""
 
-#: ui/app.slint:268 ui/sidebar.slint:145
+#: ui/app.slint:328 ui/sidebar.slint:145
 msgid "启动项"
 msgstr ""
 
-#: ui/startup-page.slint:78 ui/startup-page.slint:88
+#: ui/startup-page.slint:89 ui/startup-page.slint:99
 msgid "启用"
 msgstr ""
 
@@ -268,23 +276,23 @@ msgstr ""
 msgid "在浏览器中打开 GitHub Releases 页面，查看各版本的更新说明并下载安装包。"
 msgstr ""
 
-#: ui/process-page.slint:550
+#: ui/process-page.slint:558
 msgid "在线搜索进程名"
 msgstr ""
 
-#: ui/process-details-window.slint:175
+#: ui/process-details-window.slint:188
 msgid "基址"
 msgstr ""
 
-#: ui/process-page.slint:532
+#: ui/process-page.slint:540
 msgid "复制命令行"
 msgstr ""
 
-#: ui/process-page.slint:559 ui/settings-page.slint:462
+#: ui/process-page.slint:568 ui/settings-page.slint:462
 msgid "复制所选行"
 msgstr ""
 
-#: ui/process-page.slint:524
+#: ui/process-page.slint:532
 msgid "复制路径"
 msgstr ""
 
@@ -292,7 +300,7 @@ msgstr ""
 msgid "外观"
 msgstr ""
 
-#: ui/process-details-window.slint:176
+#: ui/process-details-window.slint:189
 msgid "大小"
 msgstr ""
 
@@ -300,59 +308,67 @@ msgstr ""
 msgid "完整窗口始终显示在其他窗口之上。迷你窗口的置顶在它的右键菜单里单独设置。"
 msgstr ""
 
-#: ui/process-page.slint:491
+#: ui/process-page.slint:498
 msgid "完整转储…"
 msgstr ""
 
-#: ui/process-page.slint:384
+#: ui/app.slint:804
+msgid "定位进程"
+msgstr ""
+
+#: ui/process-page.slint:391
 msgid "实时"
 msgstr ""
 
-#: ui/process-page.slint:566 ui/process-page.slint:875
+#: ui/process-page.slint:575 ui/process-page.slint:916
 msgid "导出为 CSV…"
 msgstr ""
 
-#: ui/app.slint:105
+#: ui/app.slint:106
 msgid "导出包含敏感信息的列？"
 msgstr ""
 
-#: ui/app.slint:284
+#: ui/app.slint:344
 msgid "导出当前快照…"
 msgstr ""
 
-#: ui/app.slint:131
+#: ui/app.slint:132
 msgid "导出的 CSV 将包含“{0}”。这些内容可能带有密码、令牌或个人信息，请把文件保存在安全的位置，分享给别人之前先检查。"
 msgstr ""
 
-#: ui/app.slint:129
+#: ui/app.slint:130
 msgid "将 {0} 设为“实时”优先级后，它会抢占几乎所有其他进程的 CPU 时间，可能让系统失去响应甚至需要强制重启。仅在清楚后果时继续。"
 msgstr ""
 
-#: ui/app.slint:116
+#: ui/app.slint:117
 msgid "将为 {0} 创建完整转储，估算约 {1} MB，写入期间该进程内存会被读取，可能需要较长时间。"
 msgstr ""
 
-#: ui/app.slint:117
+#: ui/app.slint:118
 msgid "将为 {0} 创建完整转储，体积接近该进程占用的内存，可能需要较长时间。"
 msgstr ""
 
-#: ui/app.slint:127
+#: ui/app.slint:135
+msgid "将只结束 {0}，未保存的数据会丢失。"
+msgstr ""
+
+#: ui/app.slint:128
 msgid "将对 {0} 及其后代共 {1} 个进程关闭效率模式：优先级会恢复到开启前的值（手动改过优先级的进程保持不变）。"
 msgstr ""
 
-#: ui/app.slint:126
+#: ui/app.slint:127
 msgid "将对 {0} 及其后代共 {1} 个进程开启效率模式：它们的优先级会降为“低”，并被系统限制到节能运行，可能变慢。"
 msgstr ""
 
-#: ui/app.slint:123
+#: ui/app.slint:124
 msgid "将挂起 {0} 及其后代共 {1} 个进程，它们在恢复之前都不会响应。"
 msgstr ""
 
-#: ui/app.slint:122
+#: ui/app.slint:123
 msgid "将挂起 {0}（共 {1} 个进程），其中包含关键进程。挂起关键进程可能让系统失去响应甚至崩溃，恢复前相关功能都将不可用。"
 msgstr ""
 
-#: ui/app.slint:133
+#: ui/app.slint:136
 msgid "将结束 {0} 及其 {1} 个后代进程，未保存的数据会丢失。"
 msgstr ""
 
@@ -360,39 +376,39 @@ msgstr ""
 msgid "展开侧边栏"
 msgstr ""
 
-#: ui/process-page.slint:540
+#: ui/process-page.slint:548
 msgid "属性"
 msgstr ""
 
-#: ui/app.slint:113
+#: ui/app.slint:114
 msgid "已保存为 {0}。"
 msgstr ""
 
-#: ui/app.slint:917
+#: ui/app.slint:1004
 msgid "已取消以管理员身份重启"
 msgstr ""
 
-#: ui/startup-page.slint:56
+#: ui/startup-page.slint:67
 msgid "已启用"
 msgstr ""
 
-#: ui/app.slint:920
+#: ui/app.slint:1007
 msgid "已复制 {0} 的命令行"
 msgstr ""
 
-#: ui/app.slint:922
+#: ui/app.slint:1009
 msgid "已复制 {0} 的行"
 msgstr ""
 
-#: ui/app.slint:919
+#: ui/app.slint:1006
 msgid "已复制 {0} 的路径"
 msgstr ""
 
-#: ui/app.slint:921
+#: ui/app.slint:1008
 msgid "已导出到 {0}"
 msgstr ""
 
-#: ui/process-page.slint:317
+#: ui/process-page.slint:327
 msgid "已提权"
 msgstr ""
 
@@ -400,27 +416,27 @@ msgstr ""
 msgid "已是管理员"
 msgstr ""
 
-#: ui/app.slint:901
+#: ui/app.slint:988
 msgid "已暂停刷新"
 msgstr ""
 
-#: ui/services-page.slint:121 ui/startup-page.slint:56
+#: ui/services-page.slint:132 ui/startup-page.slint:67
 msgid "已禁用"
 msgstr ""
 
-#: ui/app.slint:914
+#: ui/app.slint:1001
 msgid "已结束 {0}"
 msgstr ""
 
-#: ui/app.slint:924
+#: ui/app.slint:1011
 msgid "已设置亲和性：{0}"
 msgstr ""
 
-#: ui/app.slint:923
+#: ui/app.slint:1010
 msgid "已设置优先级：{0}"
 msgstr ""
 
-#: ui/process-page.slint:315
+#: ui/process-page.slint:325 ui/process-page.slint:668
 msgid "已退出"
 msgstr ""
 
@@ -428,15 +444,15 @@ msgstr ""
 msgid "常规"
 msgstr ""
 
-#: ui/app.slint:705
+#: ui/app.slint:792
 msgid "平铺"
 msgstr ""
 
-#: ui/app.slint:157
+#: ui/app.slint:166
 msgid "开启"
 msgstr ""
 
-#: ui/app.slint:105
+#: ui/app.slint:106
 msgid "开启效率模式？"
 msgstr ""
 
@@ -460,15 +476,15 @@ msgstr ""
 msgid "当前版本 {}。查询 GitHub 上的最新正式版，只在点击时联网，不会自动下载或安装。"
 msgstr ""
 
-#: ui/app.slint:266 ui/sidebar.slint:135
+#: ui/app.slint:326 ui/sidebar.slint:135
 msgid "性能"
 msgstr ""
 
-#: ui/process-page.slint:866
+#: ui/process-page.slint:907
 msgid "恢复默认列"
 msgstr ""
 
-#: ui/services-page.slint:121
+#: ui/services-page.slint:132
 msgid "手动"
 msgstr ""
 
@@ -480,31 +496,35 @@ msgstr ""
 msgid "打开“运行新任务”对话框，也可点侧边栏的“运行新任务”。"
 msgstr ""
 
-#: ui/app.slint:157 ui/settings-page.slint:500
+#: ui/app.slint:166 ui/settings-page.slint:500
 msgid "打开所在文件夹"
 msgstr ""
 
-#: ui/process-page.slint:516
+#: ui/process-page.slint:524
 msgid "打开文件位置"
 msgstr ""
 
-#: ui/process-page.slint:319
+#: ui/app.slint:198
+msgid "找不到设置文件"
+msgstr ""
+
+#: ui/process-page.slint:329
 msgid "承载服务"
 msgstr ""
 
-#: ui/app.slint:157
+#: ui/app.slint:166
 msgid "挂起"
 msgstr ""
 
-#: ui/app.slint:926
+#: ui/app.slint:1013
 msgid "挂起 / 恢复：{0}"
 msgstr ""
 
-#: ui/app.slint:105
+#: ui/app.slint:106
 msgid "挂起关键进程？"
 msgstr ""
 
-#: ui/app.slint:105
+#: ui/app.slint:106
 msgid "挂起多个进程？"
 msgstr ""
 
@@ -516,11 +536,11 @@ msgstr ""
 msgid "按类型显示行首色条"
 msgstr ""
 
-#: ui/process-details-window.slint:96
+#: ui/process-details-window.slint:109
 msgid "按类型过滤，如 File、Key、Event"
 msgstr ""
 
-#: ui/process-details-window.slint:177
+#: ui/process-details-window.slint:190
 msgid "描述"
 msgstr ""
 
@@ -528,39 +548,43 @@ msgstr ""
 msgid "搜索"
 msgstr ""
 
-#: ui/app.slint:276
+#: ui/app.slint:336
 msgid "搜索名称或 PID（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:273
+#: ui/app.slint:665
+msgid "搜索名称或发布者"
+msgstr ""
+
+#: ui/app.slint:333
 msgid "搜索名称或发布者（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:277
+#: ui/app.slint:337
 msgid "搜索启动项"
 msgstr ""
 
-#: ui/app.slint:278
+#: ui/app.slint:338
 msgid "搜索服务"
 msgstr ""
 
-#: ui/app.slint:274
+#: ui/app.slint:334
 msgid "搜索服务（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:280
+#: ui/app.slint:340
 msgid "搜索进程"
 msgstr ""
 
-#: ui/app.slint:275
+#: ui/app.slint:335
 msgid "搜索进程、地址或端口（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:279
+#: ui/app.slint:339
 msgid "搜索连接"
 msgstr ""
 
-#: ui/app.slint:918
+#: ui/app.slint:1005
 msgid "操作失败：{0}"
 msgstr ""
 
@@ -568,7 +592,7 @@ msgstr ""
 msgid "收起侧边栏"
 msgstr ""
 
-#: ui/app.slint:925
+#: ui/app.slint:1012
 msgid "效率模式：{0}"
 msgstr ""
 
@@ -580,11 +604,15 @@ msgstr ""
 msgid "新出现的进程行显示为绿色，刚退出的进程行显示为红色并保留约 1.5 秒后消失。关闭后列表行为与以前相同。"
 msgstr ""
 
-#: ui/process-page.slint:314
+#: ui/process-page.slint:324
 msgid "新启动"
 msgstr ""
 
-#: ui/services-page.slint:103
+#: ui/app.slint:208
+msgid "无法自动重试。请稍后重新启动，或先使用默认设置。本次更改和运行历史不会保存。"
+msgstr ""
+
+#: ui/services-page.slint:106
 msgid "显示名称"
 msgstr ""
 
@@ -592,12 +620,16 @@ msgstr ""
 msgid "暂停"
 msgstr ""
 
-#: ui/app.slint:947
+#: ui/app.slint:1035
 msgid "暂停刷新"
 msgstr ""
 
 #: ui/settings-page.slint:321
 msgid "暂停后数据与曲线都停止更新；状态栏右侧的“暂停刷新”/“继续刷新”可以快速切换。"
+msgstr ""
+
+#: ui/app.slint:199
+msgid "暂时无法读取设置"
 msgstr ""
 
 #: ui/settings-page.slint:383
@@ -608,7 +640,7 @@ msgstr ""
 msgid "替换系统任务管理器"
 msgstr ""
 
-#: ui/process-page.slint:483
+#: ui/process-page.slint:490
 msgid "最小转储…"
 msgstr ""
 
@@ -616,15 +648,15 @@ msgstr ""
 msgid "最近使用"
 msgstr ""
 
-#: ui/app.slint:269 ui/sidebar.slint:155
+#: ui/app.slint:329 ui/sidebar.slint:155
 msgid "服务"
 msgstr ""
 
-#: ui/startup-page.slint:55
+#: ui/startup-page.slint:66
 msgid "未知"
 msgstr ""
 
-#: ui/connections-page.slint:43
+#: ui/connections-page.slint:46
 msgid "本地地址"
 msgstr ""
 
@@ -632,15 +664,15 @@ msgstr ""
 msgid "本机共有 {} 个逻辑处理器，超过 64 个；目前只支持进程所在的当前处理器组，下面只列出这一组。"
 msgstr ""
 
-#: ui/app.slint:119
+#: ui/app.slint:120
 msgid "本程序挂起的 {0} 个进程仍处于挂起状态，退出后它们不会自动恢复；再次打开本程序可以恢复它们。"
 msgstr ""
 
-#: ui/startup-page.slint:42
+#: ui/startup-page.slint:45
 msgid "来源"
 msgstr ""
 
-#: ui/app.slint:705
+#: ui/app.slint:792
 msgid "树形"
 msgstr ""
 
@@ -648,7 +680,7 @@ msgstr ""
 msgid "检查更新"
 msgstr ""
 
-#: ui/process-details-window.slint:66
+#: ui/process-details-window.slint:79
 msgid "模块"
 msgstr ""
 
@@ -656,7 +688,7 @@ msgstr ""
 msgid "正在使用 ETW 统计"
 msgstr ""
 
-#: ui/app.slint:928
+#: ui/app.slint:1015
 msgid "正在创建 {0} 的转储…"
 msgstr ""
 
@@ -664,11 +696,11 @@ msgstr ""
 msgid "正在启动…"
 msgstr ""
 
-#: ui/services-page.slint:83
+#: ui/services-page.slint:86
 msgid "正在按进程 {0} 过滤"
 msgstr ""
 
-#: ui/startup-page.slint:73
+#: ui/startup-page.slint:84
 msgid "正在更新…"
 msgstr ""
 
@@ -680,15 +712,31 @@ msgstr ""
 msgid "正在等待管理员授权…"
 msgstr ""
 
-#: ui/process-page.slint:414
+#: ui/app.slint:207
+msgid "正在自动重试。临时使用默认设置时，不保存更改和运行历史。"
+msgstr ""
+
+#: ui/process-page.slint:421
 msgid "正常"
 msgstr ""
 
-#: ui/process-page.slint:1059
+#: ui/startup-page.slint:49
+msgid "没有匹配的启动项"
+msgstr ""
+
+#: ui/services-page.slint:113
+msgid "没有匹配的服务"
+msgstr ""
+
+#: ui/process-page.slint:1100
 msgid "没有匹配的进程"
 msgstr ""
 
-#: ui/app.slint:915
+#: ui/connections-page.slint:52
+msgid "没有匹配的连接"
+msgstr ""
+
+#: ui/app.slint:1002
 msgid "没有权限结束 {0}，可以以管理员身份重启后再试"
 msgstr ""
 
@@ -708,7 +756,7 @@ msgstr ""
 msgid "清空搜索并回到列表"
 msgstr ""
 
-#: ui/services-page.slint:90
+#: ui/services-page.slint:93
 msgid "清除过滤"
 msgstr ""
 
@@ -716,7 +764,7 @@ msgstr ""
 msgid "点关闭按钮时隐藏到通知区域；单击托盘图标恢复，右键托盘图标退出。"
 msgstr ""
 
-#: ui/connections-page.slint:45 ui/process-details-window.slint:140 ui/services-page.slint:104
+#: ui/connections-page.slint:48 ui/process-details-window.slint:153 ui/services-page.slint:107
 msgid "状态"
 msgstr ""
 
@@ -744,7 +792,7 @@ msgstr ""
 msgid "磁盘 ≈"
 msgstr ""
 
-#: ui/startup-page.slint:78 ui/startup-page.slint:88
+#: ui/startup-page.slint:89 ui/startup-page.slint:99
 msgid "禁用"
 msgstr ""
 
@@ -760,7 +808,7 @@ msgstr ""
 msgid "窗口置顶"
 msgstr ""
 
-#: ui/app.slint:927
+#: ui/app.slint:1014
 msgid "窗口：{0}"
 msgstr ""
 
@@ -776,7 +824,7 @@ msgstr ""
 msgid "管理员权限"
 msgstr ""
 
-#: ui/process-details-window.slint:107
+#: ui/process-details-window.slint:120
 msgid "类型"
 msgstr ""
 
@@ -784,7 +832,7 @@ msgstr ""
 msgid "精确统计进程磁盘读写"
 msgstr ""
 
-#: ui/process-page.slint:318
+#: ui/process-page.slint:328
 msgid "系统账户"
 msgstr ""
 
@@ -792,35 +840,35 @@ msgstr ""
 msgid "系统集成"
 msgstr ""
 
-#: ui/process-details-window.slint:66
+#: ui/process-details-window.slint:79
 msgid "线程"
 msgstr ""
 
-#: ui/process-details-window.slint:138
+#: ui/process-details-window.slint:151
 msgid "线程 ID"
 msgstr ""
 
-#: ui/services-page.slint:106
+#: ui/services-page.slint:109
 msgid "组"
 msgstr ""
 
-#: ui/app.slint:157
+#: ui/app.slint:166
 msgid "结束"
 msgstr ""
 
-#: ui/app.slint:105
+#: ui/app.slint:106
 msgid "结束关键进程？"
 msgstr ""
 
-#: ui/app.slint:717 ui/process-page.slint:364
+#: ui/app.slint:804 ui/process-page.slint:370
 msgid "结束进程"
 msgstr ""
 
-#: ui/process-page.slint:372
+#: ui/process-page.slint:378
 msgid "结束进程树"
 msgstr ""
 
-#: ui/app.slint:105
+#: ui/app.slint:106
 msgid "结束进程树？"
 msgstr ""
 
@@ -828,19 +876,19 @@ msgstr ""
 msgid "结束选中的进程"
 msgstr ""
 
-#: ui/app.slint:947
+#: ui/app.slint:1035
 msgid "继续刷新"
 msgstr ""
 
-#: ui/app.slint:157
+#: ui/app.slint:166
 msgid "继续导出"
 msgstr ""
 
-#: ui/services-page.slint:121
+#: ui/services-page.slint:132
 msgid "自动"
 msgstr ""
 
-#: ui/services-page.slint:121
+#: ui/services-page.slint:132
 msgid "自动（延迟启动）"
 msgstr ""
 
@@ -848,15 +896,15 @@ msgstr ""
 msgid "至少要选择一个逻辑处理器。"
 msgstr ""
 
-#: ui/app.slint:105
+#: ui/app.slint:106
 msgid "设为“实时”优先级？"
 msgstr ""
 
-#: ui/app.slint:157
+#: ui/app.slint:166
 msgid "设为实时"
 msgstr ""
 
-#: ui/app.slint:267 ui/sidebar.slint:192
+#: ui/app.slint:327 ui/sidebar.slint:192
 msgid "设置"
 msgstr ""
 
@@ -864,11 +912,11 @@ msgstr ""
 msgid "设置亲和性"
 msgstr ""
 
-#: ui/process-page.slint:445
+#: ui/process-page.slint:452
 msgid "设置亲和性…"
 msgstr ""
 
-#: ui/process-page.slint:382
+#: ui/process-page.slint:388
 msgid "设置优先级"
 msgstr ""
 
@@ -876,11 +924,19 @@ msgstr ""
 msgid "设置保存在 {0}"
 msgstr ""
 
-#: ui/process-details-window.slint:110
+#: ui/app.slint:197
+msgid "设置文件内容无效"
+msgstr ""
+
+#: ui/app.slint:196
+msgid "设置文件正被其他程序占用"
+msgstr ""
+
+#: ui/process-details-window.slint:123
 msgid "访问掩码"
 msgstr ""
 
-#: ui/process-page.slint:500
+#: ui/process-page.slint:507
 msgid "详细信息…"
 msgstr ""
 
@@ -888,7 +944,7 @@ msgstr ""
 msgid "语言"
 msgstr ""
 
-#: ui/process-details-window.slint:142
+#: ui/process-details-window.slint:155
 msgid "起始地址"
 msgstr ""
 
@@ -904,19 +960,19 @@ msgstr ""
 msgid "跟随系统时随 Windows 的深浅色设置自动切换。"
 msgstr ""
 
-#: ui/process-details-window.slint:174
+#: ui/process-details-window.slint:187
 msgid "路径"
 msgstr ""
 
-#: ui/app.slint:105
+#: ui/app.slint:106
 msgid "转储已创建"
 msgstr ""
 
-#: ui/process-page.slint:506
+#: ui/process-page.slint:514
 msgid "转到服务"
 msgstr ""
 
-#: ui/connections-page.slint:59 ui/connections-page.slint:98 ui/services-page.slint:132
+#: ui/connections-page.slint:70 ui/connections-page.slint:109 ui/services-page.slint:143
 msgid "转到进程"
 msgstr ""
 
@@ -940,11 +996,11 @@ msgstr ""
 msgid "进入或退出迷你窗口。"
 msgstr ""
 
-#: ui/app.slint:271 ui/sidebar.slint:125
+#: ui/app.slint:331 ui/sidebar.slint:125
 msgid "进程"
 msgstr ""
 
-#: ui/app.slint:880
+#: ui/app.slint:967
 msgid "进程 {0}"
 msgstr ""
 
@@ -960,7 +1016,7 @@ msgstr ""
 msgid "进程列表"
 msgstr ""
 
-#: ui/connections-page.slint:40
+#: ui/connections-page.slint:43
 msgid "进程名"
 msgstr ""
 
@@ -968,11 +1024,11 @@ msgstr ""
 msgid "进程详细信息"
 msgstr ""
 
-#: ui/connections-page.slint:44
+#: ui/connections-page.slint:47
 msgid "远程地址"
 msgstr ""
 
-#: ui/app.slint:270 ui/sidebar.slint:165
+#: ui/app.slint:330 ui/sidebar.slint:165
 msgid "连接"
 msgstr ""
 
@@ -980,7 +1036,7 @@ msgstr ""
 msgid "迷你模式"
 msgstr ""
 
-#: ui/app.slint:283
+#: ui/app.slint:343
 msgid "迷你模式（Ctrl+M）"
 msgstr ""
 
@@ -996,19 +1052,23 @@ msgstr ""
 msgid "采样"
 msgstr ""
 
-#: ui/services-page.slint:187
+#: ui/services-page.slint:198
 msgid "重启"
+msgstr ""
+
+#: ui/app.slint:215
+msgid "错误码 {0}"
 msgstr ""
 
 #: ui/settings-page.slint:412
 msgid "键盘快捷键"
 msgstr ""
 
-#: ui/process-page.slint:394
+#: ui/process-page.slint:401
 msgid "高"
 msgstr ""
 
-#: ui/process-page.slint:404
+#: ui/process-page.slint:411
 msgid "高于正常"
 msgstr ""
 
@@ -1016,6 +1076,6 @@ msgstr ""
 msgid "高亮新启动和刚退出的进程"
 msgstr ""
 
-#: ui/services-page.slint:202
+#: ui/services-page.slint:213
 msgid "（无描述）"
 msgstr ""

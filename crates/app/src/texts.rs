@@ -21,6 +21,21 @@ use tml_core::{
     ShellError, SystemError, UnsafeReason, WindowError, WindowOp,
 };
 
+pub fn tree_change(c: &tml_core::TreeChange) -> String {
+    trf("进程树已变化，尚未执行。新增 {0} 个，已退出 {1} 个，已脱离 {2} 个。请确认新的范围。", &[&c.added, &c.gone, &c.detached])
+}
+
+pub fn tree_report(r: &tml_core::EndTreeReport) -> String {
+    let counts = trf("已结束 {0}，已退出 {1}，未执行 {2}，失败 {3}", &[&r.ended, &r.gone, &r.skipped, &r.failed.len()]);
+    if r.root_gone {
+        trf("根进程已退出。{0}", &[&counts])
+    } else if r.failed.iter().map(|(_, e)| e).chain(r.unverified.values()).any(|e| matches!(e, tml_core::EndError::AccessDenied)) {
+        trf("{0}。部分进程权限不足", &[&counts])
+    } else {
+        counts
+    }
+}
+
 /// TCP 连接状态（连接页“状态”列）；UDP 没有状态，显示为空。
 pub fn tcp_state(state: Option<TcpState>) -> Cow<'static, str> {
     let Some(state) = state else { return "".into() };
@@ -743,9 +758,13 @@ pub fn no_selected_row() -> &'static str {
     tr("没有选中的进程")
 }
 
-/// 写 CSV 文件失败的原因（系统给出的描述原样显示，见模块说明）。
+/// 空间不足时把原因放在文件名之前，避免窄窗口的状态栏只显示长文件名。
 pub fn export_write_error(file: &str, e: &SystemError) -> String {
-    trf("无法写入 {0}：{1}", &[&file, &e])
+    match e.win32_code() {
+        // ERROR_HANDLE_DISK_FULL / ERROR_DISK_FULL
+        Some(39 | 112) => trf("磁盘空间不足，无法保存 {0}。请释放空间后重试。", &[&file]),
+        _ => trf("无法写入 {0}：{1}", &[&file, &e]),
+    }
 }
 
 /// 导出的敏感列名之间的分隔。
@@ -1090,6 +1109,26 @@ mod tests {
     fn debugger_value_text_and_non_string() {
         assert_eq!(debugger_value(&DebuggerValue::Text("x.exe".into())), "x.exe");
         assert_eq!(debugger_value(&DebuggerValue::NonString { value_type: 3 }), "<非字符串值，类型 3>");
+    }
+
+    #[test]
+    fn tree_feedback_accounts_for_partial_completion() {
+        use tml_core::{EndError, EndTreeReport, ProcessKey};
+        let report = EndTreeReport {
+            ended: 2, gone: 1, skipped: 3,
+            failed: vec![(ProcessKey { pid: 17, create_time: 1 }, EndError::AccessDenied)],
+            ..Default::default()
+        };
+        assert_eq!(tree_report(&report), "已结束 2，已退出 1，未执行 3，失败 1。部分进程权限不足");
+    }
+
+    #[test]
+    fn disk_full_reason_precedes_the_file_name() {
+        for code in [39, 112] {
+            let message = export_write_error("旧报表.csv", &SystemError::Win32(code));
+            assert!(message.starts_with("磁盘空间不足"));
+            assert!(message.contains("旧报表.csv"));
+        }
     }
 
     #[test]
