@@ -1237,7 +1237,7 @@ impl Controller {
                 let detail = match (&mem_text, inst.kind) {
                     (Some(t), ResourceKind::Memory) => t.header.clone(),
                     (_, ResourceKind::Gpu) => gpu.map(|g| g.name.clone()).unwrap_or_default(),
-                    _ => network.map(|n| format!("{} · 链路 {:.0} Mbps{}\n{}\n{}", crate::texts::connection_kind(n.connection), n.link_speed as f64 / 1e6,
+                    _ => network.map(|n| format!("{} · {}{}\n{}\n{}", crate::texts::connection_kind(n.connection), trf("链路 {0} Mbps", &[&format!("{:.0}", n.link_speed as f64 / 1e6)]),
                         if n.ssid.is_empty() { String::new() } else { format!(" · SSID {}", n.ssid) },
                         if n.addresses.is_empty() { tr("地址不可用") } else { &n.addresses }, s.resources.network_stats(&n.id, now, window))).unwrap_or_default(),
                 };

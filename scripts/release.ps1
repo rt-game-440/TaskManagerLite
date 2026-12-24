@@ -40,6 +40,7 @@ if (-not $DryRun) {
     if ($remote.state -eq 'active') { throw '远程 Release 工作流仍启用，会重复发布：gh workflow disable release.yml' }
 }
 
+Invoke-Checked '翻译检查' { python -X utf8 scripts/i18n.py check }
 Invoke-Checked '测试' { cargo test --locked -p tml-core -p tml-app }
 Invoke-Checked 'release 构建' { cargo build --locked -p tml-app --release }
 & "$PSScriptRoot/build-installer.ps1" -Version $version

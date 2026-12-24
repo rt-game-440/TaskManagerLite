@@ -56,11 +56,11 @@ fn to_slint(s: &Shown) -> GraphHover {
 
 /// 一行只含数值的日志：曲线、窗口、位置、命中的点（数值 / 均值 / 距现在多少秒）、圆点纵坐标与量程（核对与曲线高度一致）、峰值进程 PID。
 fn reading_line(curve: &str, window: &str, size: (f64, f64), scale: f64, s: &Shown) -> String {
-    let head = format!("曲线={curve} 窗口={window} x={:.1} 比例={:.4}", s.guide_x, s.guide_x / size.0.max(1.0));
+    let head = format!("曲线={curve} 窗口={window} x={:.1} 比例={:.4}", s.guide_x, s.guide_x / size.0.max(1.0)); // i18n: 忽略（只进日志或截图自检）
     match s.hover {
         Hover::NoData => trf("{0} 状态=无数据", &[&head]),
         Hover::Point(p) => format!(
-            "{head} 状态=有数据 数值={:.3} 均值={:.3} 点距今={:.2} 量程={scale} 图高={:.1} 圆点y={:.2} 进程PID={} 卡片行数={}",
+            "{head} 状态=有数据 数值={:.3} 均值={:.3} 点距今={:.2} 量程={scale} 图高={:.1} 圆点y={:.2} 进程PID={} 卡片行数={}", // i18n: 忽略（只进日志或截图自检）
             p.max,
             p.mean,
             p.age,

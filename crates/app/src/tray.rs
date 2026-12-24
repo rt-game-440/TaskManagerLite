@@ -7,7 +7,7 @@
 //! - 图标在运行时按像素画出（蓝底圆角方块 + 白色折线），没有资源文件，也不依赖外壳的图标缓存。
 //! - 全部在界面线程使用；回调由 Slint 的事件循环（同一个 Win32 消息循环）派发。
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use std::cell::RefCell;
 use std::sync::Once;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -85,16 +85,24 @@ pub fn tooltip(cpu: Option<(f32, u64, u64)>, sampling: Sampling) -> String {
     let pct = if total > 0 { used as f64 / total as f64 * 100.0 } else { 0.0 };
     let gib = |b: u64| b as f64 / 1024.0 / 1024.0 / 1024.0;
     let mut text = format!(
-        "TaskManagerLite\nCPU {:.0}%  内存 {:.0}%（{:.1}/{:.1} GB）",
-        cpu_usage,
-        pct,
-        gib(used),
-        gib(total)
+        "TaskManagerLite\n{}",
+        trf("CPU {0}%  内存 {1}%（{2}/{3} GB）", &[
+            &format!("{cpu_usage:.0}"),
+            &format!("{pct:.0}"),
+            &format!("{:.1}", gib(used)),
+            &format!("{:.1}", gib(total)),
+        ])
     );
     match sampling {
         Sampling::Live => {}
-        Sampling::Hidden => text.push_str("\n采样已暂停，开启后台采样可持续更新"),
-        Sampling::Paused => text.push_str("\n采样已手动暂停"),
+        Sampling::Hidden => {
+            text.push('\n');
+            text.push_str(tr("采样已暂停，开启后台采样可持续更新"));
+        }
+        Sampling::Paused => {
+            text.push('\n');
+            text.push_str(tr("采样已手动暂停"));
+        }
     }
     text
 }

@@ -462,7 +462,7 @@ fn start_type_log(name: &str, target: StartType, result: &Result<(), ServiceErro
     let target = target.key().unwrap_or("?");
     match result {
         Ok(()) => trf("服务启动类型 服务={0} 目标={1} 结果=成功", &[&name, &target]),
-        Err(e) => format!("服务启动类型 服务={name} 目标={target} 结果=失败 错误码={} 原因={e:?}", e.exit_code()),
+        Err(e) => format!("服务启动类型 服务={name} 目标={target} 结果=失败 错误码={} 原因={e:?}", e.exit_code()), // i18n: 忽略（只进日志或截图自检）
     }
 }
 
