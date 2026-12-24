@@ -1,6 +1,6 @@
 import { Button, Palette, ListView, LineEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { HeaderCell } from "process-page.slint";
+import { Cell, ColumnHeader, TableCell, TableHeader, TableLayout, Tables } from "table.slint";
 
 // 线程的一行（#90）。
 export struct ThreadRow { tid: string, priority: string, state: string, cpu: string, start: string, switches: string }
@@ -24,6 +24,7 @@ export component ProcessDetailsWindow inherits Window {
     background: Theme.surface;
 
     private property <int> hovered: -1;
+    private property <length> hover-x;
     private property <length> hover-y;
     private property <bool> show-tip;
     out property <string> module-tip: root.tab == 0 && root.error == "" && root.show-tip
@@ -49,10 +50,10 @@ export component ProcessDetailsWindow inherits Window {
     in property <bool> needs-elevation;
     in property <string> summary;
     in-out property <int> tab: 0;
-    // 各列宽度：0 名称，1 基址，2 大小，3 描述，4 公司（路径占剩余宽度）。
-    in-out property <[length]> widths: [180px, 130px, 90px, 200px, 160px];
+    private property <TableLayout> modules-table: Tables.layout("modules", root.width, -1, Tables.revision);
+    private property <TableLayout> threads-table: Tables.layout("threads", root.width, -1, Tables.revision);
+    private property <TableLayout> handles-table: Tables.layout("handles", root.width, -1, Tables.revision);
     callback elevate();
-    callback resized-column();
     // 切换页签后由 Rust 立刻读取该页签的数据。
     callback tab-changed();
 
@@ -60,202 +61,214 @@ export component ProcessDetailsWindow inherits Window {
         Palette.color-scheme = mode == 1 ? ColorScheme.light : mode == 2 ? ColorScheme.dark : ColorScheme.unknown;
     }
 
-    VerticalLayout {
-        spacing: 0px;
-        Rectangle {
-            height: 40px;
-            HorizontalLayout {
-                padding-left: 12px; padding-right: 12px; spacing: 12px;
-                Text { text: root.heading; vertical-alignment: center; font-size: 15px; font-weight: 600; color: Palette.foreground; overflow: elide; }
-                Text { text: root.summary; vertical-alignment: center; color: Theme.subtle-text; horizontal-stretch: 1; horizontal-alignment: right; }
-            }
+    forward-focus: keys;
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if Tables.capture-key(event.text) { accept } else { reject }
         }
-        // 页签头。
-        Rectangle {
-            height: 34px;
-            border-width: 0px;
-            HorizontalLayout {
-                padding-left: 8px; spacing: 4px; alignment: start;
-                for name[i] in [@tr("模块"), @tr("线程"), @tr("句柄")]: Rectangle {
-                    width: 72px;
-                    border-radius: 4px;
-                    background: root.tab == i ? Theme.selected : tab-touch.has-hover ? Theme.hover : transparent;
-                    Text { text: name; horizontal-alignment: center; vertical-alignment: center; color: Palette.foreground; }
-                    tab-touch := TouchArea { clicked => { if (root.tab != i) { root.tab = i; root.tab-changed(); } } }
-                }
-            }
-        }
-        Rectangle { height: 1px; background: Theme.divider; }
-        if root.error != "": Rectangle {
-            vertical-stretch: 1;
-            VerticalLayout {
-                alignment: center; spacing: 12px; padding: 24px;
-                Text { text: root.error; horizontal-alignment: center; wrap: word-wrap; color: Palette.foreground; }
-                if root.needs-elevation: HorizontalLayout {
-                    alignment: center;
-                    Button { text: @tr("以管理员身份重启"); clicked => { root.elevate(); } }
-                }
-            }
-        }
-        if root.error == "" && root.tab == 2: VerticalLayout {
-            vertical-stretch: 1;
+        VerticalLayout {
             spacing: 0px;
             Rectangle {
                 height: 40px;
                 HorizontalLayout {
-                    padding: 6px; padding-left: 8px; padding-right: 8px; alignment: start;
-                    LineEdit {
-                        width: 240px;
-                        placeholder-text: @tr("按类型过滤，如 File、Key、Event");
-                        text <=> root.filter;
-                        edited => { root.filter-changed(); }
+                    padding-left: 12px; padding-right: 12px; spacing: 12px;
+                    Text { text: root.heading; vertical-alignment: center; font-size: 15px; font-weight: 600; color: Palette.foreground; overflow: elide; }
+                    Text { text: root.summary; vertical-alignment: center; color: Theme.subtle-text; horizontal-stretch: 1; horizontal-alignment: right; }
+                }
+            }
+            // 页签头。
+            Rectangle {
+                height: 34px;
+                border-width: 0px;
+                HorizontalLayout {
+                    padding-left: 8px; spacing: 4px; alignment: start;
+                    for name[i] in [@tr("模块"), @tr("线程"), @tr("句柄")]: Rectangle {
+                        width: 72px;
+                        border-radius: 4px;
+                        background: root.tab == i ? Theme.selected : tab-touch.has-hover ? Theme.hover : transparent;
+                        Text { text: name; horizontal-alignment: center; vertical-alignment: center; color: Palette.foreground; }
+                        tab-touch := TouchArea { clicked => { if (root.tab != i) { root.tab = i; root.tab-changed(); } } }
                     }
                 }
             }
-            Rectangle {
-                height: 30px;
-                background: Theme.surface-raised;
-                HorizontalLayout {
-                    padding-left: 8px; spacing: 8px;
-                    HeaderCell { text: @tr("类型"); width: 150px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("名称"); min-width: 200px; horizontal-stretch: 1; align: left; resizable: false; }
-                    HeaderCell { text: @tr("句柄值"); width: 100px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("访问掩码"); width: 110px; align: left; resizable: false; }
-                }
-            }
-            ListView {
+            Rectangle { height: 1px; background: Theme.divider; }
+            if root.error != "": Rectangle {
                 vertical-stretch: 1;
-                content-width: self.visible-width;
-                for row in root.handles: Rectangle {
-                    height: Theme.row-height;
-                    background: handle-touch.has-hover ? Theme.hover : transparent;
-                    handle-touch := TouchArea { }
-                    HorizontalLayout {
-                        padding-left: 8px; spacing: 8px;
-                        Text { width: 150px; text: row.kind; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { min-width: 200px; horizontal-stretch: 1; text: row.name; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 100px; text: row.value; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 110px; text: row.access; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
+                VerticalLayout {
+                    alignment: center; spacing: 12px; padding: 24px;
+                    Text { text: root.error; horizontal-alignment: center; wrap: word-wrap; color: Palette.foreground; }
+                    if root.needs-elevation: HorizontalLayout {
+                        alignment: center;
+                        Button { text: @tr("以管理员身份重启"); clicked => { root.elevate(); } }
                     }
                 }
             }
-        }
-        if root.error == "" && root.tab == 1: VerticalLayout {
-            vertical-stretch: 1;
-            spacing: 0px;
-            Rectangle {
-                height: 30px;
-                background: Theme.surface-raised;
-                HorizontalLayout {
-                    padding-left: 8px; spacing: 8px;
-                    HeaderCell { text: @tr("线程 ID"); width: 80px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("优先级"); width: 80px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("状态"); width: 190px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("CPU 时间"); width: 110px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("起始地址"); min-width: 200px; horizontal-stretch: 1; align: left; resizable: false; }
-                    HeaderCell { text: @tr("上下文切换"); width: 100px; align: left; resizable: false; }
-                }
-            }
-            ListView {
+            if root.error == "" && root.tab == 2: VerticalLayout {
                 vertical-stretch: 1;
-                content-width: self.visible-width;
-                for row in root.threads: Rectangle {
-                    height: Theme.row-height;
-                    background: thread-touch.has-hover ? Theme.hover : transparent;
-                    thread-touch := TouchArea { }
+                spacing: 0px;
+                Rectangle {
+                    height: 40px;
                     HorizontalLayout {
-                        padding-left: 8px; spacing: 8px;
-                        Text { width: 80px; text: row.tid; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 80px; text: row.priority; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 190px; text: row.state; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 110px; text: row.cpu; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { min-width: 200px; horizontal-stretch: 1; text: row.start; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 100px; text: row.switches; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                    }
-                }
-            }
-        }
-        if root.error == "" && root.tab == 0: VerticalLayout {
-            vertical-stretch: 1;
-            spacing: 0px;
-            Rectangle {
-                height: 30px;
-                background: Theme.surface-raised;
-                HorizontalLayout {
-                    padding-left: 8px; padding-right: 0px; spacing: 8px;
-                    HeaderCell { text: @tr("名称"); width: root.widths[0]; align: left; resize(w) => { root.widths[0] = max(60px, w); root.resized-column(); } }
-                    HeaderCell { text: @tr("路径"); min-width: 160px; horizontal-stretch: 1; align: left; resizable: false; }
-                    HeaderCell { text: @tr("基址"); width: root.widths[1]; align: left; resize(w) => { root.widths[1] = max(60px, w); root.resized-column(); } }
-                    HeaderCell { text: @tr("大小"); width: root.widths[2]; align: left; resize(w) => { root.widths[2] = max(50px, w); root.resized-column(); } }
-                    HeaderCell { text: @tr("描述"); width: root.widths[3]; align: left; resize(w) => { root.widths[3] = max(60px, w); root.resized-column(); } }
-                    HeaderCell { text: @tr("公司"); width: root.widths[4]; align: left; resize(w) => { root.widths[4] = max(60px, w); root.resized-column(); } }
-                }
-            }
-            ListView {
-                vertical-stretch: 1;
-                content-width: self.visible-width;
-                for row[i] in root.modules: Rectangle {
-                    height: Theme.row-height;
-                    background: (touch.has-hover || path-touch.has-hover) ? Theme.hover : transparent;
-                    touch := TouchArea { }
-                    HorizontalLayout {
-                        padding-left: 8px; spacing: 8px;
-                        Text { width: root.widths[0]; text: row.name; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Rectangle {
-                            min-width: 160px;
-                            horizontal-stretch: 1;
-                            clip: true;
-                            // 能放下时显示完整路径，否则给文件名留足空间，末级目录按剩余宽度省略。
-                            full := Text {
-                                x: 0px; y: 0px; width: parent.width; height: parent.height;
-                                text: row.path;
-                                visible: self.preferred-width <= parent.width;
-                                vertical-alignment: center;
-                                color: Palette.foreground;
-                            }
-                            if !full.visible: Rectangle {
-                                accessible-role: text;
-                                accessible-label: row.path;
-                                // 在几何属性中量宽，避免绘制文字时重入软件渲染器。
-                                folder := Text {
-                                    x: 0px;
-                                    width: min(self.preferred-width, max(15px, parent.width - file.preferred-width));
-                                    height: parent.height;
-                                    text: row.folder == "" ? "…" : "…\\" + row.folder;
-                                    overflow: elide;
-                                    vertical-alignment: center;
-                                    color: Palette.foreground;
-                                }
-                                file := Text {
-                                    x: folder.width;
-                                    width: parent.width - self.x;
-                                    height: parent.height;
-                                    text: "\\" + row.name;
-                                    overflow: elide;
-                                    vertical-alignment: center;
-                                    color: Palette.foreground;
-                                }
-                            }
-                            path-touch := TouchArea {
-                                changed has-hover => {
-                                    if self.has-hover {
-                                        root.hovered = i;
-                                        root.hover-y = self.absolute-position.y;
-                                    } else if root.hovered == i { root.hovered = -1; }
-                                }
-                            }
+                        padding: 6px; padding-left: 8px; padding-right: 8px; alignment: start;
+                        LineEdit {
+                            width: 240px;
+                            placeholder-text: @tr("按类型过滤，如 File、Key、Event");
+                            text <=> root.filter;
+                            edited => { root.filter-changed(); }
                         }
-                        Text { width: root.widths[1]; text: row.base; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: root.widths[2]; text: row.size; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: root.widths[3]; text: row.description; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: root.widths[4]; text: row.company; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
+                    }
+                }
+                Rectangle {
+                    height: 30px;
+                    background: Theme.surface-raised;
+                    TableHeader {
+                        width: 100%; height: 100%;
+                        table: root.handles-table; scroll-x <=> handles-list.content-x;
+                        ColumnHeader { table: root.handles-table; column: 0; z: self.level; backdrop: Theme.surface-raised; text: @tr("类型"); }
+                        ColumnHeader { table: root.handles-table; column: 1; z: self.level; backdrop: Theme.surface-raised; text: @tr("名称"); }
+                        ColumnHeader { table: root.handles-table; column: 2; z: self.level; backdrop: Theme.surface-raised; text: @tr("句柄值"); }
+                        ColumnHeader { table: root.handles-table; column: 3; z: self.level; backdrop: Theme.surface-raised; text: @tr("访问掩码"); }
+                    }
+                }
+                handles-list := ListView {
+                    vertical-stretch: 1;
+                    content-width: root.handles-table.row-width;
+                    for row in root.handles: handle-line := Rectangle {
+                        width: root.handles-table.row-width;
+                        height: Theme.row-height;
+                        background: handle-touch.has-hover ? Theme.hover : transparent;
+                        handle-touch := TouchArea { }
+                        Rectangle {
+                            TableCell { table: root.handles-table; column: 0; z: self.level; backdrop: handle-line.background; text: row.kind; }
+                            TableCell { table: root.handles-table; column: 1; z: self.level; backdrop: handle-line.background; text: row.name; }
+                            TableCell { table: root.handles-table; column: 2; z: self.level; backdrop: handle-line.background; text: row.value; }
+                            TableCell { table: root.handles-table; column: 3; z: self.level; backdrop: handle-line.background; text: row.access; }
+                        }
+                    }
+                }
+            }
+            if root.error == "" && root.tab == 1: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
+                Rectangle {
+                    height: 30px;
+                    background: Theme.surface-raised;
+                    TableHeader {
+                        width: 100%; height: 100%;
+                        table: root.threads-table; scroll-x <=> threads-list.content-x;
+                        ColumnHeader { table: root.threads-table; column: 0; z: self.level; backdrop: Theme.surface-raised; text: @tr("线程 ID"); }
+                        ColumnHeader { table: root.threads-table; column: 1; z: self.level; backdrop: Theme.surface-raised; text: @tr("优先级"); }
+                        ColumnHeader { table: root.threads-table; column: 2; z: self.level; backdrop: Theme.surface-raised; text: @tr("状态"); }
+                        ColumnHeader { table: root.threads-table; column: 3; z: self.level; backdrop: Theme.surface-raised; text: @tr("CPU 时间"); }
+                        ColumnHeader { table: root.threads-table; column: 4; z: self.level; backdrop: Theme.surface-raised; text: @tr("起始地址"); }
+                        ColumnHeader { table: root.threads-table; column: 5; z: self.level; backdrop: Theme.surface-raised; text: @tr("上下文切换"); }
+                    }
+                }
+                threads-list := ListView {
+                    vertical-stretch: 1;
+                    content-width: root.threads-table.row-width;
+                    for row in root.threads: thread-line := Rectangle {
+                        width: root.threads-table.row-width;
+                        height: Theme.row-height;
+                        background: thread-touch.has-hover ? Theme.hover : transparent;
+                        thread-touch := TouchArea { }
+                        Rectangle {
+                            TableCell { table: root.threads-table; column: 0; z: self.level; backdrop: thread-line.background; text: row.tid; }
+                            TableCell { table: root.threads-table; column: 1; z: self.level; backdrop: thread-line.background; text: row.priority; }
+                            TableCell { table: root.threads-table; column: 2; z: self.level; backdrop: thread-line.background; text: row.state; }
+                            TableCell { table: root.threads-table; column: 3; z: self.level; backdrop: thread-line.background; text: row.cpu; }
+                            TableCell { table: root.threads-table; column: 4; z: self.level; backdrop: thread-line.background; text: row.start; }
+                            TableCell { table: root.threads-table; column: 5; z: self.level; backdrop: thread-line.background; text: row.switches; }
+                        }
+                    }
+                }
+            }
+            if root.error == "" && root.tab == 0: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
+                Rectangle {
+                    height: 30px;
+                    background: Theme.surface-raised;
+                    TableHeader {
+                        width: 100%; height: 100%;
+                        table: root.modules-table; scroll-x <=> modules-list.content-x;
+                        ColumnHeader { table: root.modules-table; column: 0; z: self.level; backdrop: Theme.surface-raised; text: @tr("名称"); }
+                        ColumnHeader { table: root.modules-table; column: 1; z: self.level; backdrop: Theme.surface-raised; text: @tr("路径"); }
+                        ColumnHeader { table: root.modules-table; column: 2; z: self.level; backdrop: Theme.surface-raised; text: @tr("基址"); }
+                        ColumnHeader { table: root.modules-table; column: 3; z: self.level; backdrop: Theme.surface-raised; text: @tr("大小"); }
+                        ColumnHeader { table: root.modules-table; column: 4; z: self.level; backdrop: Theme.surface-raised; text: @tr("描述"); }
+                        ColumnHeader { table: root.modules-table; column: 5; z: self.level; backdrop: Theme.surface-raised; text: @tr("公司"); }
+                    }
+                }
+                modules-list := ListView {
+                    vertical-stretch: 1;
+                    content-width: root.modules-table.row-width;
+                    for row[i] in root.modules: module-line := Rectangle {
+                        width: root.modules-table.row-width;
+                        height: Theme.row-height;
+                        background: (touch.has-hover || path-touch.has-hover) ? Theme.hover : transparent;
+                        touch := TouchArea { }
+                        Rectangle {
+                            TableCell { table: root.modules-table; column: 0; z: self.level; backdrop: module-line.background; text: row.name; }
+                            Cell {
+                                table: root.modules-table;
+                                column: 1; z: self.level; backdrop: module-line.background;
+                                // 能放下时显示完整路径，否则给文件名留足空间，末级目录按剩余宽度省略。
+                                full := Text {
+                                    x: 10px; y: 0px; width: max(0px, parent.width - 20px); height: parent.height;
+                                    text: row.path;
+                                    visible: self.preferred-width <= self.width;
+                                    vertical-alignment: center;
+                                    color: Palette.foreground;
+                                }
+                                if !full.visible: Rectangle {
+                                    x: full.x;
+                                    width: full.width;
+                                    accessible-role: text;
+                                    accessible-label: row.path;
+                                    // 在几何属性中量宽，避免绘制文字时重入软件渲染器。
+                                    folder := Text {
+                                        x: 0px;
+                                        width: min(self.preferred-width, max(15px, parent.width - file.preferred-width));
+                                        height: parent.height;
+                                        text: row.folder == "" ? "…" : "…\\" + row.folder;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                        color: Palette.foreground;
+                                    }
+                                    file := Text {
+                                        x: folder.width;
+                                        width: parent.width - self.x;
+                                        height: parent.height;
+                                        text: "\\" + row.name;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                        color: Palette.foreground;
+                                    }
+                                }
+                                path-touch := TouchArea {
+                                    changed has-hover => {
+                                        if self.has-hover {
+                                            root.hovered = i;
+                                            root.hover-x = self.absolute-position.x;
+                                            root.hover-y = self.absolute-position.y;
+                                        } else if root.hovered == i { root.hovered = -1; }
+                                    }
+                                }
+                            }
+                            TableCell { table: root.modules-table; column: 2; z: self.level; backdrop: module-line.background; text: row.base; }
+                            TableCell { table: root.modules-table; column: 3; z: self.level; backdrop: module-line.background; text: row.size; }
+                            TableCell { table: root.modules-table; column: 4; z: self.level; backdrop: module-line.background; text: row.description; }
+                            TableCell { table: root.modules-table; column: 5; z: self.level; backdrop: module-line.background; text: row.company; }
+                        }
                     }
                 }
             }
         }
     }
     if root.module-tip != "": Rectangle {
-        x: min(8px + root.widths[0], root.width - self.width - 8px);
+        // 跟着路径单元格在屏幕上的实际位置，列表横向滚动后也不错位。
+        x: max(8px, min(root.hover-x + 8px, root.width - self.width - 8px));
         y: root.hover-y + Theme.row-height + self.height + 8px <= root.height
             ? root.hover-y + Theme.row-height + 4px : max(4px, root.hover-y - self.height - 4px);
         width: min(root.width - 32px, path-measure.preferred-width + 24px);

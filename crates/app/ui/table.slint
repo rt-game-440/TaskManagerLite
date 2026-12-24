@@ -1,0 +1,313 @@
+import { Palette } from "std-widgets.slint";
+import { Theme, Chevron } from "theme.slint";
+import { TipBox } from "controls.slint";
+
+// 所有列表共用的表头、列宽、列顺序与单元格。各列的下限、默认宽度和铺满规则只在 Rust 侧的 tables.rs 定义，
+// 拖动换列的动画在 column_motion.rs。
+//
+// 用法：页面声明 `property <TableLayout> table: Tables.layout("表名", 页面宽度, -1, Tables.revision);`，
+// 表头用 TableHeader 包住一组 ColumnHeader，行宽取 `table.row-width`；一行里的 TableCell（或 Cell）按列序号
+// 自己定位，直接放进行的 Rectangle，不要套布局。
+
+// 一列在换列动画中的状态：相对静止位置的偏移、浮起程度（0–1）与层级（拖动中 2，落定中 1）。
+export struct ColumnMotion {
+    offset: length,
+    lift: float,
+    level: int,
+}
+
+// 一张表在当前页面宽度下的布局。hidden 为暂时隐藏的列序号（没有则为 -1）。
+export struct TableLayout {
+    name: string,
+    page-width: length,
+    hidden: int,
+    widths: [length],
+    // 各列静止时的左缘，按列序号排列。
+    lefts: [length],
+    motion: [ColumnMotion],
+    row-width: length,
+}
+
+export global Tables {
+    // 列宽改动后由 Rust 递增，让依赖它的布局重新计算。
+    in-out property <int> revision;
+    // 参数：表名、页面宽度、隐藏的列序号、revision。
+    pure callback layout(string, length, int, int) -> TableLayout;
+    // 拖动第 i 列的分隔线到目标宽度；双击分隔线恢复。
+    callback resize(TableLayout, int, length);
+    callback reset(TableLayout, int);
+    // 正在拖动换列的表名（没有则为空）与指针在表格内容中的横坐标，由 Rust 写入。
+    in property <string> dragging;
+    in property <length> drag-pointer;
+    // 拖着第 i 列到指针位置（内容坐标）；首次调用即抓起。
+    callback drag(TableLayout, int, length);
+    // 拖动中表格自动横向滚动，内容相对指针移过的距离。
+    callback drag-scrolled(TableLayout, length);
+    callback drop(TableLayout);
+    callback cancel-drag();
+
+    // 窗口的按键先经过这里：拖动中 Esc 取消，其余按键不响应，以免拖到一半切走页面。返回是否已处理。
+    public function capture-key(text: string) -> bool {
+        if self.dragging == "" {
+            return false;
+        }
+        if text == Key.Escape {
+            self.cancel-drag();
+        }
+        return true;
+    }
+}
+
+// 浮起的列的叠加色与两侧阴影。
+component Lift inherits Rectangle {
+    background: Theme.lifted;
+    Rectangle {
+        x: -8px;
+        width: 8px;
+        background: @linear-gradient(90deg, transparent 0%, Theme.lifted-shadow 100%);
+    }
+
+    Rectangle {
+        x: parent.width;
+        width: 8px;
+        background: @linear-gradient(90deg, Theme.lifted-shadow 0%, transparent 100%);
+    }
+}
+
+// 一列中的一格：按列顺序定位，换列时随列移动。底色用 tint。
+// 浮起时先用不透明的页面底色加行底色 backdrop 垫底，盖住经过的列，抓起与放下的瞬间外观不变。
+// 使用处都要写 `z: self.level;`：Slint 只看写在使用处的 z，写在这里不起作用，浮起的列会被右边的列压住。
+export component Cell inherits Rectangle {
+    in property <TableLayout> table;
+    in property <int> column;
+    in property <brush> tint;
+    in property <brush> backdrop;
+    out property <int> level: root.motion.level;
+    private property <ColumnMotion> motion: root.table.motion[root.column];
+
+    x: root.table.lefts[root.column] + root.motion.offset;
+    width: root.table.widths[root.column];
+    background: root.motion.level > 0 ? transparent : root.tint;
+    if root.motion.level > 0: Rectangle {
+        background: Theme.surface;
+        Rectangle {
+            background: root.backdrop;
+        }
+
+        Rectangle {
+            background: root.tint;
+        }
+
+        Lift {
+            opacity: root.motion.lift;
+        }
+    }
+}
+
+// 一个列标题：点击排序，按住横向拖动与其他列换位（首列固定），右边缘的分隔线调本列宽度。
+export component ColumnHeader inherits Cell {
+    in property <string> text;
+    in property <bool> active;
+    in property <bool> descending;
+    // 数值列右对齐，文字列左对齐。
+    in property <bool> right;
+    // 进程页的两行表头（#96）：`total` 为该列的整机占用（如“37%”），空串表示该列没有总量。
+    in property <bool> two-line: false;
+    // 列标题的底色（进程页的整机占用）。
+    in property <color> fill: transparent;
+    in property <string> total;
+    callback clicked;
+    // 右键按下：参数为指针的窗口坐标，由页面弹出列选择菜单。
+    callback context-menu(length, length);
+
+    // 按下分隔线时指针的窗口横坐标与当时的列宽。按指针的绝对位移求目标宽度：
+    // 横向滚动时列的左边缘不一定跟随指针移动，按相对按下点的偏移累加会失控。
+    property <length> drag-from;
+    property <length> drag-width;
+    property <TextHorizontalAlignment> align: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+
+    // 按下时指针在表格内容中的横坐标；移动超过几像素才算拖动，否则仍是点击。
+    property <length> pressed-at;
+    property <bool> dragged;
+
+    tint: root.fill;
+    // 悬停高亮叠在底色上。
+    Rectangle {
+        background: touch.has-hover ? Theme.hover : transparent;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            if !root.dragged {
+                root.clicked();
+            }
+        }
+        moved => {
+            // 拖动中按 Esc 取消后，松手前不再重新抓起。
+            if self.pressed && root.column > 0 && !(root.dragged && Tables.dragging == "") {
+                if root.dragged || abs(root.x + self.mouse-x - root.pressed-at) > 6px {
+                    root.dragged = true;
+                    Tables.drag(root.table, root.column, root.x + self.mouse-x);
+                }
+            }
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.pressed-at = root.x + self.mouse-x;
+                root.dragged = false;
+            } else if root.dragged && e.kind == PointerEventKind.cancel {
+                Tables.cancel-drag();
+            } else if root.dragged && e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                Tables.drop(root.table);
+            }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.context-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: root.two-line ? 4px : 0px;
+        padding-bottom: root.two-line ? 6px : 0px;
+        // 两行表头（进程页，#96）：上行大号整机占用，下行列名；没有总量的列上行留空，列名仍与其他列对齐。
+        if root.two-line: HorizontalLayout {
+            height: 22px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.total;
+                horizontal-alignment: root.align;
+                vertical-alignment: bottom;
+                font-size: 17px;
+                color: Palette.foreground;
+                overflow: elide;
+            }
+            // 右对齐时与下行列名的右缘对齐：让出排序箭头的宽度与间距。
+            Rectangle {
+                width: root.right ? 14px : 0px;
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: root.text;
+                horizontal-stretch: 1;
+                horizontal-alignment: root.align;
+                vertical-alignment: center;
+                font-size: 12px;
+                font-weight: root.active ? 600 : 400;
+                color: root.active ? Palette.foreground : Theme.subtle-text;
+                overflow: elide;
+            }
+
+            // 箭头固定 10px 高，直接放进布局会把这一行的最大高度限制成 10px，
+            // 单行表头的列名就贴到顶部；套一层不限高的 Rectangle 让这一行撑满表头高度。
+            Rectangle {
+                width: 10px;
+                Chevron {
+                    y: (parent.height - self.height) / 2;
+                    direction: root.descending ? 0 : 1;
+                    stroke: root.active ? Theme.subtle-text : transparent;
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        x: root.width - 5px;
+        width: 8px;
+        Rectangle {
+            x: 3px;
+            y: 8px;
+            width: 1px;
+            height: parent.height - 16px;
+            background: grip.has-hover || grip.pressed ? Palette.accent-background : Theme.divider;
+        }
+
+        grip := TouchArea {
+            mouse-cursor: col-resize;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    root.drag-from = self.absolute-position.x + self.mouse-x;
+                    root.drag-width = root.width;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    Tables.resize(root.table, root.column, root.drag-width + self.absolute-position.x + self.mouse-x - root.drag-from);
+                }
+            }
+            double-clicked => {
+                Tables.reset(root.table, root.column);
+            }
+        }
+    }
+}
+
+// 表头容器：与列表一起横向滚动，拖动换列到左右边缘时自动滚动。显式的 x/width 让表头的尺寸约束不传给页面。
+export component TableHeader inherits Rectangle {
+    in property <TableLayout> table;
+    in-out property <length> scroll-x;
+    clip: true;
+    Timer {
+        interval: 16ms;
+        running: Tables.dragging != "" && Tables.dragging == root.table.name && root.table.row-width > root.table.page-width;
+        triggered => {
+            // 指针越靠近（或越过）边缘滚得越快。
+            let at = Tables.drag-pointer + root.scroll-x;
+            let edge = 32px;
+            let step = at < edge ? -min(14px, (edge - at) * 0.3)
+                : at > root.width - edge ? min(14px, (at - root.width + edge) * 0.3) : 0px;
+            let target = max(root.table.page-width - root.table.row-width, min(0px, root.scroll-x - step));
+            if step != 0px && target != root.scroll-x {
+                let dx = root.scroll-x - target;
+                root.scroll-x = target;
+                Tables.drag-scrolled(root.table, dx);
+            }
+        }
+    }
+
+    Rectangle {
+        x: root.scroll-x;
+        y: 0px;
+        width: root.table.row-width;
+        height: parent.height;
+        @children
+    }
+}
+
+// 文字单元格：左缘或右缘与列标题对齐，放不下时用省略号（数值不能截成看似完整的残缺数字）。
+export component TableCell inherits Cell {
+    in property <string> text;
+    in property <bool> right;
+    in property <color> ink: Palette.foreground;
+    // 文字放不下时的悬停提示；空串不提示。
+    in property <string> tip;
+    // 首列图标：文字向右让出图标的位置。
+    in property <bool> has-icon;
+    in property <image> icon;
+    private property <length> start: root.right ? 4px : root.has-icon ? 34px : 10px;
+
+    if root.tip != "" && label.preferred-width > label.width: Tooltip {
+        TipBox { text: root.tip; }
+    }
+    if root.has-icon: Image {
+        x: 10px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        source: root.icon;
+        image-fit: contain;
+    }
+    label := Text {
+        x: root.start;
+        width: max(0px, parent.width - root.start - (root.right ? 24px : 10px));
+        height: parent.height;
+        text: root.text;
+        horizontal-alignment: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+        vertical-alignment: center;
+        overflow: elide;
+        color: root.ink;
+    }
+}

@@ -11,6 +11,16 @@ export global Theme {
     out property <color> disk: #3fbf74;
     out property <color> network: #f2a33a;
     out property <color> heat: #ffb900;
+    // 资源占用底色，0（最闲）到 4（最忙），-1 不填色。半透明值：叠在页面底色上等于 docs/design/配色.md
+    // 的色值，叠在选中、悬停等行高亮上时高亮仍能透出来。
+    public pure function heat-level(level: int) -> color {
+        if level < 0 { return transparent; }
+        if level == 0 { return root.dark ? #ca950113 : #ffc4001e; }
+        if level == 1 { return root.dark ? #8b6a005c : #ffc3004c; }
+        if level == 2 { return root.dark ? #a9780080 : #ffb60085; }
+        if level == 3 { return root.dark ? #fd7a0077 : #ff91009c; }
+        return root.dark ? #fe4f368b : #ff3d008f;
+    }
     out property <color> danger: #e5484d;
     // 文字单独取色，保留图表与类型色条的颜色。
     out property <color> danger-text: dark ? #ff9a9d : #991b27;
@@ -32,6 +42,9 @@ export global Theme {
     // 页内悬停浮层：与页面底色拉开对比，边框也比分隔线更明显。
     out property <brush> popup: dark ? #3a3a3a : #f3f3f3;
     out property <brush> popup-border: dark ? #ffffff26 : #00000026;
+    // 拖动换列时浮起的列，叠在行底色上。
+    out property <color> lifted: dark ? #ffffff17 : #0000000b;
+    out property <color> lifted-shadow: dark ? #00000070 : #00000026;
     out property <brush> divider: dark ? #ffffff14 : #0000000f;
     out property <brush> hover: dark ? #ffffff0f : #0000000a;
     out property <brush> selected: dark ? #4c9bf540 : #4c9bf52e;

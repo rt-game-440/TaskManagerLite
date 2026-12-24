@@ -12,7 +12,7 @@ use slint::{
 };
 
 use crate::controller::SERVICES_PAGE;
-use crate::{AffinityData, AppWindow, Columns, CpuData, MiniWindow, ProcessMenu, ServiceData, SettingsData};
+use crate::{AffinityData, AppWindow, Columns, CpuData, MiniWindow, ProcessMenu, ServiceData, SettingsData, TableLayout, Tables};
 
 type Step = (&'static str, fn(&AppWindow));
 
@@ -119,34 +119,25 @@ const STEPS: &[Step] = &[
     ("08b-性能CPU逻辑处理器-浅色", |ui| {
         ui.global::<CpuData>().set_per_core(true)
     }),
-    // 用真实的指针事件拖动表头：“内存”列左边缘向左 60 像素，“PID”列向左 30 像素。
+    // 用真实的指针事件拖动列的右边缘：“内存”加宽 60，“CPU”往左拖过头时停在下限。
     ("09-列宽拖动-深色", |ui| {
         ui.invoke_set_dark(true);
         ui.set_page(0);
-        let cols = ui.global::<Columns>();
-        let right = ui
-            .window()
-            .size()
-            .to_logical(ui.window().scale_factor())
-            .width
-            - 10.0;
-        let left_of = |widths: f32| right - widths;
-        // 列从右向左排列：磁盘、内存、CPU、PID。
-        let memory_left = left_of(cols.get_disk() + cols.get_memory());
-        drag(ui, memory_left, -60.0);
-        let pid_left =
-            left_of(cols.get_disk() + cols.get_memory() + cols.get_cpu() + cols.get_pid());
-        drag(ui, pid_left, -30.0);
+        let before = table_layout(ui, "process").widths;
+        drag_column(ui, "process", 3, 60.0);
+        drag_column(ui, "process", 2, -2000.0);
+        let after = table_layout(ui, "process").widths;
+        let w = |m: &slint::ModelRc<f32>, i| m.row_data(i).unwrap();
+        assert!((w(&after, 3) - w(&before, 3) - 60.0).abs() < 1.0, "内存列应加宽 60");
+        assert_eq!(w(&after, 2), crate::tables::PROCESS_COLUMNS[2].min, "CPU 列应停在下限");
+        assert_eq!(w(&after, 0), w(&before, 0), "名称列不受影响");
     }),
-    // 窗口缩到接近最小宽度、四列都是最大宽度（例如最大化时拉宽后又缩小窗口）：
-    // 名称列至少保留 180px，数值列按比例缩小，表头与数据列对齐。
+    // 窗口缩到接近最小宽度、三列都很宽（例如最大化时拉宽后又缩小窗口）：横向滚动，表头与数据列对齐。
     ("10-窄窗口超宽列宽-深色", |ui| {
         ui.window().set_size(LogicalSize::new(780.0, 560.0));
-        let cols = ui.global::<Columns>();
-        cols.set_pid(480.0);
-        cols.set_cpu(480.0);
-        cols.set_memory(480.0);
-        cols.set_disk(480.0);
+        for i in [2, 3, 4] {
+            ui.global::<Tables>().invoke_resize(table_layout(ui, "process"), i, 480.0);
+        }
     }),
     // 同样的设定值回到宽窗口：保存值没有被改动，列宽恢复为设定的 480。
     ("11-窗口放大后列宽恢复-深色", |ui| {
@@ -253,11 +244,7 @@ const STEPS: &[Step] = &[
         ui.invoke_set_dark(true);
         ui.set_filter("".into());
         ui.invoke_filter_edited("".into());
-        let cols = ui.global::<Columns>();
-        cols.set_pid(cols.get_default_pid());
-        cols.set_cpu(cols.get_default_cpu());
-        cols.set_memory(cols.get_default_memory());
-        cols.set_disk(cols.get_default_disk());
+        ui.global::<Tables>().invoke_reset(table_layout(ui, "process"), 0);
         ui.set_page(0);
         ui.set_view_mode(2);
         ui.invoke_view_changed(2);
@@ -363,10 +350,10 @@ const STEPS: &[Step] = &[
             .width;
         let cols = ui.global::<Columns>();
         let last = cols.get_extra().row_count() - 1;
-        let before = cols.get_extra().row_data(last).unwrap().width;
+        let before = table_layout(ui, "process").widths.row_data(5 + last).unwrap();
         // 分隔线在列的右边缘（只调左侧那一列），最后一列的右边缘在窗口右侧 10 像素处。
         drag(ui, width - 10.0 - 4.0, 80.0);
-        let after = cols.get_extra().row_data(last).unwrap().width;
+        let after = table_layout(ui, "process").widths.row_data(5 + last).unwrap();
         assert!(
             (after - before - 80.0).abs() < 1.0,
             "命令行列应变宽 80：{before} → {after}"
@@ -569,7 +556,50 @@ const STEPS: &[Step] = &[
         ui.invoke_set_dark(false);
         ui.set_page(0);
     }),
+    // 每张表都把全部列拖到最窄：数据仍可读，表头与单元格对齐。
+    ("67-最窄列宽-进程-浅色", |ui| {
+        for i in [2, 5, 8] {
+            ui.global::<Columns>().invoke_toggle_detail(i);
+        }
+        ui.global::<Columns>().set_show_pid(true);
+        narrow_all(ui, "process");
+    }),
+    ("68-启动项-自动铺满-浅色", |ui| {
+        ui.global::<Columns>().set_show_pid(false);
+        ui.global::<Columns>().invoke_reset_details();
+        ui.set_page(3);
+    }),
+    ("69-最窄列宽-启动项-浅色", |ui| narrow_all(ui, "startup")),
+    ("70-最窄列宽-服务-深色", |ui| {
+        ui.invoke_set_dark(true);
+        ui.set_page(SERVICES_PAGE);
+        // 条件页面在处理下一个事件时才创建。
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        narrow_all(ui, "services");
+    }),
+    // 图中含真实网络地址，不入库。
+    ("71-最窄列宽-连接-深色", |ui| {
+        ui.set_page(5);
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        narrow_all(ui, "connections");
+    }),
 ];
+
+/// 用真实指针事件把一张表的每一列都往左拖过头，返回拖完后的列宽。
+pub(crate) fn drag_all_narrow(ui: &AppWindow, name: &str) -> Vec<f32> {
+    // 从左往右拖：左边的列先收窄，右边的分隔线随之移进窗口。
+    for (i, w) in table_layout(ui, name).widths.iter().enumerate() {
+        if w > 0.0 {
+            drag_column(ui, name, i, -3000.0);
+        }
+    }
+    table_layout(ui, name).widths.iter().collect()
+}
+
+fn narrow_all(ui: &AppWindow, name: &str) {
+    let widths = drag_all_narrow(ui, name);
+    with_controller(|c| assert_eq!(widths, c.column_mins(name), "{name} 各列应停在下限"));
+}
 
 /// 在 (x, y) 处单击左键。
 pub(crate) fn click(ui: &AppWindow, x: f32, y: f32) {
@@ -584,6 +614,19 @@ pub(crate) fn click(ui: &AppWindow, x: f32, y: f32) {
         position: at,
         button: PointerEventButton::Left,
     });
+}
+
+/// 主窗口里一张表当前的列布局。
+pub(crate) fn table_layout(ui: &AppWindow, name: &str) -> TableLayout {
+    let page = ui.window().size().to_logical(ui.window().scale_factor()).width - ui.get_sidebar_width();
+    let hidden = if name == crate::tables::PROCESS && !ui.global::<Columns>().get_show_pid() { 1 } else { -1 };
+    ui.global::<Tables>().invoke_layout(name.into(), page, hidden, 0)
+}
+
+/// 拖动一张表第 `i` 列的分隔线（列表未横向滚动时）。
+pub(crate) fn drag_column(ui: &AppWindow, name: &str, i: usize, dx: f32) {
+    let edge: f32 = table_layout(ui, name).widths.iter().take(i + 1).sum();
+    drag(ui, sidebar_w(ui) + edge - 4.0, dx);
 }
 
 /// 侧边栏宽度：窗口宽度达 900 且没有折叠时 160，否则只有图标的 48。

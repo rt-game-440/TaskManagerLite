@@ -2,7 +2,7 @@ import { Button, ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ResourceTint } from "types.slint";
 import { TipBox } from "controls.slint";
-import { HeaderCell } from "process-page.slint";
+import { ColumnHeader, TableCell, TableHeader, TableLayout, Tables } from "table.slint";
 
 export struct GpuMemoryRow {
     icon: image, name: string, pid: string,
@@ -51,11 +51,9 @@ component Meter inherits VerticalLayout {
     }
 }
 
-component SortHeader inherits HeaderCell {
-    in property <int> column;
+component SortHeader inherits ColumnHeader {
     active: GpuMemoryData.sort-key == root.column;
     descending: GpuMemoryData.descending;
-    resizable: false;
     clicked => { GpuMemoryData.sort(root.column); }
 }
 
@@ -63,26 +61,18 @@ component MemoryHeader inherits SortHeader {
     in property <string> label;
     in property <string> short-label;
     full := Text { visible: false; text: root.label; font-size: 12px; font-weight: 600; }
-    // HeaderCell 两侧留白及排序箭头共占 34px，英文长标题优先使用短写。
+    // ColumnHeader 两侧留白及排序箭头共占 34px，英文长标题优先使用短写。
     text: full.preferred-width <= self.width - 34px ? root.label : root.short-label;
 }
 
-component Amount inherits Rectangle {
-    in property <string> text;
+component Amount inherits TableCell {
+    in property <string> amount;
     in property <bool> high;
+    right: true;
+    text: (root.high ? "! " : "") + root.amount;
+    ink: root.high ? Theme.paused-text : Palette.foreground;
     if root.high: Tooltip {
         TipBox { text: @tr("读数异常。Windows 报告的进程用量明显高于整卡用量，已保留原始读数。"); }
-    }
-    Text {
-        x: 2px;
-        width: parent.width - 26px;
-        height: 100%;
-        vertical-alignment: center;
-        horizontal-alignment: right;
-        color: root.high ? Theme.paused-text : Palette.foreground;
-        font-size: 13px;
-        text: (root.high ? "! " : "") + root.text;
-        overflow: elide;
     }
 }
 
@@ -170,48 +160,36 @@ export component GpuMemoryDialog inherits Rectangle {
                 area := Rectangle {
                     background: Theme.surface;
                     vertical-stretch: 1;
-                    property <length> amount-width: min(152px, self.width * 0.182);
-                    property <length> pid-width: 82px;
+                    property <TableLayout> table: Tables.layout("gpu_memory", self.width, -1, Tables.revision);
                     VerticalLayout {
                         spacing: 0px;
                         Rectangle {
                             height: 34px;
                             background: Theme.hover;
-                            HorizontalLayout {
-                                width: list.visible-width;
-                                padding-left: 10px;
-                                spacing: 0px;
-                                SortHeader { text: @tr("进程名"); column: 0; align: left; horizontal-stretch: 1; }
-                                SortHeader { text: "PID"; column: 1; width: area.pid-width; }
-                                MemoryHeader { label: @tr("专用显存"); short-label: @tr("专用"); column: 2; width: area.amount-width; }
-                                MemoryHeader { label: @tr("共享显存"); short-label: @tr("共享"); column: 3; width: area.amount-width; }
-                                SortHeader { text: @tr("合计"); column: 4; width: area.amount-width; }
+                            TableHeader {
+                                width: 100%; height: 100%;
+                                table: area.table; scroll-x <=> list.content-x;
+                                SortHeader { table: area.table; column: 0; z: self.level; backdrop: Theme.hover; text: @tr("进程名"); }
+                                SortHeader { table: area.table; column: 1; z: self.level; backdrop: Theme.hover; text: "PID"; right: true; }
+                                MemoryHeader { table: area.table; column: 2; z: self.level; backdrop: Theme.hover; label: @tr("专用显存"); short-label: @tr("专用"); right: true; }
+                                MemoryHeader { table: area.table; column: 3; z: self.level; backdrop: Theme.hover; label: @tr("共享显存"); short-label: @tr("共享"); right: true; }
+                                SortHeader { table: area.table; column: 4; z: self.level; backdrop: Theme.hover; text: @tr("合计"); right: true; }
                             }
                         }
                         list := ListView {
                             vertical-stretch: 1;
-                            content-width: self.visible-width;
-                            for row in GpuMemoryData.rows: Rectangle {
+                            content-width: area.table.row-width;
+                            for row in GpuMemoryData.rows: line := Rectangle {
+                                width: area.table.row-width;
                                 height: Theme.row-height;
                                 background: touch.has-hover ? Theme.hover : transparent;
                                 touch := TouchArea { }
-                                HorizontalLayout {
-                                    padding-left: 20px;
-                                    spacing: 0px;
-                                    Image { width: 16px; height: 16px; y: (parent.height - self.height)/2; source: row.icon; image-fit: contain; }
-                                    Rectangle { width: 8px; }
-                                    name := Text {
-                                        horizontal-stretch: 1;
-                                        text: row.name;
-                                        vertical-alignment: center;
-                                        color: Palette.foreground;
-                                        overflow: elide;
-                                        if name.preferred-width > name.width: Tooltip { TipBox { text: row.name; } }
-                                    }
-                                    Amount { text: row.pid; width: area.pid-width; }
-                                    Amount { text: row.dedicated; width: area.amount-width; high: row.dedicated-high; }
-                                    Amount { text: row.shared; width: area.amount-width; high: row.shared-high; }
-                                    Amount { text: row.total; width: area.amount-width; high: row.total != "—" && (row.dedicated-high || row.shared-high); }
+                                Rectangle {
+                                    TableCell { table: area.table; column: 0; z: self.level; backdrop: line.background; text: row.name; tip: row.name; has-icon: true; icon: row.icon; }
+                                    Amount { table: area.table; column: 1; z: self.level; backdrop: line.background; amount: row.pid; }
+                                    Amount { table: area.table; column: 2; z: self.level; backdrop: line.background; amount: row.dedicated; high: row.dedicated-high; }
+                                    Amount { table: area.table; column: 3; z: self.level; backdrop: line.background; amount: row.shared; high: row.shared-high; }
+                                    Amount { table: area.table; column: 4; z: self.level; backdrop: line.background; amount: row.total; high: row.total != "—" && (row.dedicated-high || row.shared-high); }
                                 }
                             }
                         }

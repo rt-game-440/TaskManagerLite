@@ -1,15 +1,19 @@
 //! 进程列表的“详细信息”列：列选择、列宽，以及静态信息（用户名、路径等）的按需读取。
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tml_core::{DetailColumn, SortKey};
 
 use super::{Controller, State};
+use crate::column_motion::{Motion, animations_enabled};
 use crate::sampling::Command;
 use crate::details::{self, InfoWorker, SigWorker, Shown, needs_eco, needs_gpu, needs_services};
-use crate::{AppWindow, Columns, DetailChoice, DetailHeader};
+use crate::tables::{self, Table, Tables};
+use crate::{AppWindow, Columns, DetailChoice, DetailHeader, TableLayout};
 
 /// 详细信息列在排序序号中的起点：序号 = 100 + 列在 `DetailColumn::ALL` 中的位置。
 pub const SORT_BASE: i32 = 100;
@@ -68,6 +72,46 @@ fn needs_static(shown: &[Shown]) -> bool {
     shown.iter().any(|s| s.column.needs_static())
 }
 
+/// 各表的换列动画，由同一个定时器推进；全部静止后定时器停止。
+#[derive(Default)]
+pub(super) struct MotionState {
+    all: RefCell<Vec<(SharedString, Motion)>>,
+    timer: slint::Timer,
+    last_step: Cell<Option<Instant>>,
+    last_move: Cell<Option<Instant>>,
+    animate: Cell<bool>,
+}
+
+impl MotionState {
+    fn with<R>(&self, name: &str, f: impl FnOnce(&mut Motion) -> R) -> R {
+        let mut all = self.all.borrow_mut();
+        let i = all.iter().position(|(n, _)| n == name).unwrap_or_else(|| {
+            all.push((name.into(), Motion::default()));
+            all.len() - 1
+        });
+        f(&mut all[i].1)
+    }
+
+    fn dragging(&self) -> Option<(SharedString, f32)> {
+        self.all.borrow().iter().find_map(|(n, m)| Some((n.clone(), m.dragging()?.1)))
+    }
+}
+
+/// 一张表在页面宽度 `page` 下的布局，供界面使用。
+pub(super) fn layout_of(tables: &Tables, motion: &MotionState, name: SharedString, page: f32, hidden: i32) -> TableLayout {
+    let table = tables.get(&name);
+    let widths = table.map(|t| t.widths(page, usize::try_from(hidden).ok())).unwrap_or_default();
+    TableLayout {
+        lefts: ModelRc::new(VecModel::from(table.map(|t| t.lefts(&widths)).unwrap_or_default())),
+        motion: motion.with(&name, |m| ModelRc::from(m.model.clone())),
+        name,
+        page_width: page,
+        hidden,
+        row_width: Table::row_width(&widths, page),
+        widths: ModelRc::new(VecModel::from(widths)),
+    }
+}
+
 impl Controller {
     pub(super) fn bind_columns(self: &Rc<Self>, ui: &AppWindow) {
         let cols = ui.global::<Columns>();
@@ -88,25 +132,21 @@ impl Controller {
         cols.on_reset_details(move || {
             if let Some(c) = c.upgrade() {
                 if let Some(ui) = c.ui.upgrade() {
-                    // 同时回到默认布局（名称列固定默认宽度，四个资源列等分其余宽度）。
                     ui.global::<Columns>().set_show_pid(false);
-                    ui.global::<Columns>().set_name(0.0);
+                }
+                // 同时回到自动铺满（名称列取默认宽度，四个资源列等分其余宽度）。
+                if let Some(t) = c.tables.borrow_mut().get_mut(tables::PROCESS) {
+                    t.auto = true;
                 }
                 c.edit_columns(|s| s.details = details::default_shown());
+                // 可选列换成默认的一组之后再排回默认顺序。
+                if let Some(t) = c.tables.borrow_mut().get_mut(tables::PROCESS) {
+                    t.reset_order();
+                }
+                c.refresh_tables();
             }
         });
-        let c = Rc::downgrade(self);
-        cols.on_resize_detail(move |i, w| {
-            if let Some(c) = c.upgrade() {
-                c.set_detail_width(i, Some(w));
-            }
-        });
-        let c = Rc::downgrade(self);
-        cols.on_reset_detail_width(move |i| {
-            if let Some(c) = c.upgrade() {
-                c.set_detail_width(i, None);
-            }
-        });
+        self.bind_tables(&ui.global::<crate::Tables>());
         self.sync_columns();
     }
 
@@ -148,31 +188,213 @@ impl Controller {
         self.refresh_rows();
     }
 
-    /// 第 `i` 个显示中的列设为宽度 `w`（限制在允许范围内）；`None` 表示恢复默认宽度。
-    fn set_detail_width(&self, i: i32, w: Option<f32>) {
+    /// 接上列表的布局、拖动与恢复。主窗口与详情窗口各有一份 `Tables` 全局量，都由同一份列宽驱动。
+    pub(super) fn bind_tables(self: &Rc<Self>, g: &crate::Tables<'_>) {
+        let c = Rc::downgrade(self);
+        g.on_layout(move |name, page, hidden, _| {
+            c.upgrade().map(|c| layout_of(&c.tables.borrow(), &c.motion, name, page, hidden)).unwrap_or_default()
+        });
+        let c = Rc::downgrade(self);
+        g.on_resize(move |layout, i, width| {
+            if let Some(c) = c.upgrade() {
+                c.edit_table(&layout, i, |t, i, page, hidden| t.resize(i, width, page, hidden));
+            }
+        });
+        let c = Rc::downgrade(self);
+        g.on_reset(move |layout, i| {
+            if let Some(c) = c.upgrade() {
+                c.edit_table(&layout, i, Table::reset);
+            }
+        });
+        let c = Rc::downgrade(self);
+        g.on_drag(move |layout, i, pointer| {
+            if let (Some(c), Ok(i)) = (c.upgrade(), usize::try_from(i)) {
+                let now = Instant::now();
+                let dt = c.motion.last_move.replace(Some(now)).map_or(0.0, |t| (now - t).as_secs_f32());
+                c.move_columns(&layout, |m, t, page, hidden| m.drag(t, i, pointer, dt, page, hidden));
+            }
+        });
+        let c = Rc::downgrade(self);
+        g.on_drag_scrolled(move |layout, dx| {
+            if let Some(c) = c.upgrade() {
+                c.move_columns(&layout, |m, t, page, hidden| m.scrolled(t, dx, page, hidden));
+            }
+        });
+        let c = Rc::downgrade(self);
+        g.on_drop(move |layout| {
+            if let Some(c) = c.upgrade() {
+                c.move_columns(&layout, |m, _, _, _| {
+                    m.release();
+                    false
+                });
+            }
+        });
+        let c = Rc::downgrade(self);
+        g.on_cancel_drag(move || {
+            if let Some(c) = c.upgrade() {
+                c.cancel_drag();
+            }
+        });
+        // 接上回调之前求值过的布局需要重算。
+        g.set_revision(g.get_revision() + 1);
+    }
+
+    /// 一张表各列的下限，供截图与测试核对。
+    pub fn column_mins(&self, name: &str) -> Vec<f32> {
+        self.tables.borrow().get(name).map(|t| t.columns.iter().map(|(s, _)| s.min).collect()).unwrap_or_default()
+    }
+
+    fn edit_table(&self, layout: &TableLayout, i: i32, f: impl FnOnce(&mut Table, usize, f32, Option<usize>)) {
+        let Ok(i) = usize::try_from(i) else { return };
         {
-            let mut s = self.state.borrow_mut();
-            let Some(shown) = usize::try_from(i).ok().and_then(|i| s.details.get_mut(i)) else {
-                return;
-            };
-            shown.width = w
-                .unwrap_or_else(|| details::default_width(shown.column))
-                .clamp(details::MIN_WIDTH, details::MAX_WIDTH);
+            let mut tables = self.tables.borrow_mut();
+            let Some(t) = tables.get_mut(&layout.name) else { return };
+            f(t, i, layout.page_width, usize::try_from(layout.hidden).ok());
+            if layout.name == tables::PROCESS {
+                tables.store_details(&mut self.state.borrow_mut().details);
+            }
         }
-        self.sync_columns();
+        self.refresh_tables();
+    }
+
+    /// 拖动、滚动、松手或取消：`f` 返回列顺序是否改变。
+    fn move_columns(self: &Rc<Self>, layout: &TableLayout, f: impl FnOnce(&mut Motion, &mut Table, f32, Option<usize>) -> bool) {
+        let was = self.motion.dragging();
+        // 上一张表的拖动没有正常结束（页面中途被换掉）时先收尾，同一时刻只有一处在拖。
+        if let Some((name, _)) = &was
+            && *name != layout.name
+        {
+            self.motion.with(name, Motion::settle);
+        }
+        let reordered = {
+            let mut tables = self.tables.borrow_mut();
+            let Some(t) = tables.get_mut(&layout.name) else { return };
+            self.motion.with(&layout.name, |m| f(m, t, layout.page_width, usize::try_from(layout.hidden).ok()))
+        };
+        if reordered {
+            self.refresh_tables();
+        }
+        self.publish_drag();
+        if was.is_none() {
+            self.motion.animate.set(animations_enabled());
+        }
+        self.run_motion();
+    }
+
+    /// 取消当前拖动，恢复拖动前的列顺序。
+    fn cancel_drag(&self) {
+        let Some((name, _)) = self.motion.dragging() else { return };
+        let changed = {
+            let mut tables = self.tables.borrow_mut();
+            tables.get_mut(&name).is_some_and(|t| self.motion.with(&name, |m| m.cancel(t)))
+        };
+        if changed {
+            self.refresh_tables();
+        }
+        self.publish_drag();
+    }
+
+    /// 这张表是否还在屏幕上。拖动中表格被移除（详情窗口的进程退出、弹层或窗口关闭、切页）时，
+    /// 表头收不到松手事件，要靠这个判断来收尾，否则按键会一直被拖动状态拦住。
+    fn table_shown(&self, name: &str) -> bool {
+        let Some(ui) = self.ui.upgrade() else { return false };
+        let page = ui.get_page();
+        match name {
+            tables::PROCESS => page == 0,
+            "startup" => page == 3,
+            "services" => page == super::SERVICES_PAGE,
+            "connections" => page == 5,
+            "gpu_memory" => ui.global::<crate::GpuMemoryData>().get_open(),
+            _ => {
+                let tab = match name {
+                    tables::MODULES => 0,
+                    "threads" => 1,
+                    _ => 2,
+                };
+                self.details.shows_tab(tab)
+            }
+        }
+    }
+
+    /// 告诉界面哪张表正在拖动、指针在哪：表头据此自动横向滚动，Esc 据此取消。
+    fn publish_drag(&self) {
+        let (name, pointer) = self.motion.dragging().unwrap_or_default();
+        if name.is_empty() {
+            self.motion.last_move.set(None);
+        }
+        self.each_tables(|g| {
+            g.set_dragging(name.clone());
+            g.set_drag_pointer(pointer);
+        });
+    }
+
+    /// 让动画定时器运转；已在运转时保持原来的节拍。
+    fn run_motion(self: &Rc<Self>) {
+        if self.motion.timer.running() {
+            return;
+        }
+        self.motion.last_step.set(Some(Instant::now()));
+        let c = Rc::downgrade(self);
+        // 位置按实际经过的时间推算，间隔取得比一帧短，高刷新率屏幕上也连贯。
+        self.motion.timer.start(slint::TimerMode::Repeated, Duration::from_millis(8), move || {
+            if let Some(c) = c.upgrade() {
+                let now = Instant::now();
+                let last = c.motion.last_step.replace(Some(now)).unwrap_or(now);
+                // 界面偶尔卡住时不把整段时间一次跳完。
+                c.step_motion((now - last).as_secs_f32().min(0.032), c.motion.animate.get());
+            }
+        });
+    }
+
+    /// 推进全部换列动画；都静止后停下定时器。
+    pub(super) fn step_motion(&self, dt: f32, animate: bool) {
+        if let Some((name, _)) = self.motion.dragging()
+            && !self.table_shown(&name)
+        {
+            self.cancel_drag();
+        }
+        let mut moving = false;
+        for (_, m) in self.motion.all.borrow_mut().iter_mut() {
+            moving |= m.step(dt, animate);
+        }
+        // 拖动中也要计时，才知道松手前指针是否已停住。
+        if !moving && self.motion.dragging().is_none() {
+            self.motion.timer.stop();
+        }
+    }
+
+    /// 主窗口与详情窗口各有一份 `Tables` 全局量。
+    fn each_tables(&self, f: impl Fn(crate::Tables<'_>)) {
+        if let Some(ui) = self.ui.upgrade() {
+            f(ui.global());
+        }
+        if let Some(w) = self.details.window.borrow().as_ref() {
+            f(w.global());
+        }
+    }
+
+    /// 列宽、列顺序或列的增减之后，让所有窗口重算表格布局。
+    fn refresh_tables(&self) {
+        self.each_tables(|g| g.set_revision(g.get_revision() + 1));
+    }
+
+    /// 进程列表各列从左到右的顺序，元素为列序号（含隐藏的 PID）。
+    pub(super) fn process_order(&self) -> Vec<usize> {
+        self.tables.borrow().get(tables::PROCESS).map(|t| t.order.clone()).unwrap_or_default()
     }
 
     /// 把显示中的列与列选择菜单的选项写入界面。
     pub(super) fn sync_columns(&self) {
-        let Some(ui) = self.ui.upgrade() else { return };
         let s = self.state.borrow();
-        let cols = ui.global::<Columns>();
+        self.tables.borrow_mut().set_details(&s.details);
+        // 列序号变了，未完成的换列动画直接到位。
+        self.motion.with(tables::PROCESS, Motion::settle);
+        self.publish_drag();
         let headers: Vec<DetailHeader> = s
             .details
             .iter()
             .map(|d| DetailHeader {
                 title: details::title(d.column).into(),
-                width: d.width,
                 right: details::right_aligned(d.column),
                 active_gpus: d.column == DetailColumn::ActiveGpus,
                 sort: sort_index(d.column),
@@ -183,11 +405,6 @@ impl Controller {
                 },
             })
             .collect();
-        cols.set_extra_total(s.details.iter().map(|d| d.width).sum());
-        // 默认布局下 GPU 列与 CPU/内存/磁盘等分宽度，界面需要知道它的位置与已保存的宽度。
-        let gpu = s.details.iter().position(|d| d.column == DetailColumn::Gpu);
-        cols.set_gpu_index(gpu.map_or(-1, |i| i as i32));
-        cols.set_gpu_stored(gpu.map_or(0.0, |i| s.details[i].width));
         assign(&self.detail_headers, headers);
         // 系统不支持效率模式时不提供这一列（它排在 ALL 末尾，下标与 `on_toggle_detail` 仍对得上）。
         let eco_ok = tml_core::eco_supported();
@@ -200,6 +417,8 @@ impl Controller {
             })
             .collect();
         assign(&self.detail_choices, choices);
+        drop(s);
+        self.refresh_tables();
     }
 
     /// 显示了静态信息列时，把新出现的进程交给后台读取；不再显示时释放缓存。
@@ -299,6 +518,16 @@ impl Controller {
             self.track_signatures();
             self.refresh_rows();
         }
+    }
+
+    /// 当前进程行详细信息单元格的底色档位，与 `detail_cells` 一一对应。
+    pub(super) fn detail_levels(s: &State, p: &tml_core::Process, totals: Option<&tml_core::Totals>) -> ModelRc<i32> {
+        if s.details.is_empty() {
+            return ModelRc::default();
+        }
+        ModelRc::new(VecModel::from(
+            s.details.iter().map(|d| crate::heat::detail(p, d.column, totals)).collect::<Vec<_>>(),
+        ))
     }
 
     /// 当前进程行的详细信息单元格文字。

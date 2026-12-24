@@ -1,14 +1,10 @@
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme, Chevron } from "theme.slint";
-import { TipBox } from "controls.slint";
-import { ColumnLayout, DetailChoice, DetailHeader, ProcRow } from "types.slint";
+import { ColumnHeader, TableCell, TableHeader, TableLayout, Tables } from "table.slint";
+import { DetailChoice, DetailHeader, ProcRow } from "types.slint";
 
-// 列宽：名称列伸缩，其余由用户拖动调整（启动时由设置恢复，默认值与 settings.rs 保持一致）。
+// 进程列表的列标题、整机占用与列选择；列宽见 table.slint 与 tables.rs。
 export global Columns {
-    in-out property <length> pid: 76px;
-    in-out property <length> cpu: 76px;
-    in-out property <length> memory: 108px;
-    in-out property <length> disk: 108px;
     // 进程磁盘速率是否来自 ETW 磁盘事件（准确）；否则是近似值，列头显示“≈”。
     in-out property <bool> disk-accurate: false;
     // 基本列的标题：表头与“导出为 CSV”的表头共用这一份文字（Rust 侧读取，见 controller/export.rs）。
@@ -24,67 +20,20 @@ export global Columns {
     in-out property <string> total-disk;
     in-out property <string> total-gpu;
     in-out property <string> total-network;
-    out property <length> default-pid: 76px;
-    out property <length> default-cpu: 76px;
-    out property <length> default-memory: 108px;
-    out property <length> default-disk: 108px;
-    out property <length> min: 48px;
-    // 上限与 settings.rs 的 `ColumnWidths::MAX` 一致；默认布局等分后的宽度可能较大，冻结时不能被截断。
-    out property <length> max: 1200px;
-    // “详细信息”列的宽度范围，与 details.rs 的 MIN_WIDTH / MAX_WIDTH 保持一致。
-    out property <length> detail-min: 40px;
-    out property <length> detail-max: 1200px;
-    // 名称列至少保留的宽度；上面的 pid/cpu/... 是用户设定值，实际显示用 `eff`：
-    // 列宽总和超出可用宽度时按比例缩小（算法在 Rust 侧，见 settings.rs 的 `ColumnWidths::fit`），设定值不变。
-    out property <length> name-min: 180px;
-    // 名称列宽度：0 表示自动填满（默认）；拖过表头分隔线后固定，此后表格左对齐，
-    // 放不下就横向滚动、放得下右侧留空。范围与 settings.rs 的 NAME_WIDTH_MIN / MAX 一致。
-    in-out property <length> name: 0px;
-    out property <length> name-fixed-min: 100px;
-    out property <length> name-fixed-max: 1200px;
-    // 列表可用于各列的宽度，由 ProcessPage 随窗口宽度更新。
-    in-out property <length> available;
-    pure callback fit(length, length, length, length, length, length) -> ColumnLayout;
+    // 各项整机占用的底色档位。
+    in-out property <int> level-cpu: -1;
+    in-out property <int> level-memory: -1;
+    in-out property <int> level-disk: -1;
+    in-out property <int> level-gpu: -1;
+    in-out property <int> level-network: -1;
     // PID 列是否显示（默认隐藏，表头右键菜单切换；由 Rust 从设置恢复与保存）。
     in-out property <bool> show-pid: false;
-    // GPU 列在显示中的“详细信息”列里的位置（-1 未显示）与保存的宽度（由 Rust 维护）。
-    in-out property <int> gpu-index: -1;
-    in-out property <length> gpu-stored: 0px;
-
-    // 默认布局（name == 0，首次启动、双击名称列分隔线或“恢复默认列”后）：名称列取默认宽度，
-    // CPU、内存、磁盘、GPU（显示时）等宽并撑满其余宽度；PID 与其他详细列保持各自宽度。
-    // 拖动任一分隔线后整体固化为固定宽度（见 ProcessPage.freeze），此后放不下就横向滚动、放得下右侧留空。
-    out property <bool> auto: self.name <= 0;
-    out property <length> name-default: 300px;
-    property <length> pid-clamped: Math.max(self.min, Math.min(self.max, self.pid));
-    property <int> share-count: self.gpu-index >= 0 ? 4 : 3;
-    // 默认布局下不参与等分的列宽之和。
-    property <length> fixed-others: (self.show-pid ? self.pid-clamped : 0px) + self.extra-total - self.gpu-stored;
-    property <length> name-auto: Math.max(self.name-min, Math.min(self.name-default, self.available - self.fixed-others - self.share-count * self.default-cpu));
-    out property <length> share: Math.max(self.min, (self.available - self.name-auto - self.fixed-others) / self.share-count);
-    out property <ColumnLayout> eff: self.auto
-        ? { pid: self.pid-clamped, cpu: self.share, memory: self.share, disk: self.share }
-        : self.fit(100000px, self.name-min, self.pid, self.cpu, self.memory, self.disk);
-    out property <length> pid-eff: self.show-pid ? self.eff.pid : 0px;
-    out property <length> name-eff: self.auto ? self.name-auto : self.name;
-    // 详细列实际宽度之和（默认布局下 GPU 列取等分宽度）。
-    out property <length> extra-eff: self.auto && self.gpu-index >= 0 ? self.extra-total - self.gpu-stored + self.share : self.extra-total;
-
-    // 第 i 个详细列的实际宽度。
-    public pure function extra-width(i: int, w: length) -> length {
-        self.auto && i == self.gpu-index ? self.share : w
-    }
-
-    // “详细信息”列（由 Rust 维护）：显示中的列及其宽度总和、列选择菜单的选项（全部可选列）。
+    // “详细信息”列（由 Rust 维护）：显示中的列、列选择菜单的选项（全部可选列）。
     in-out property <[DetailHeader]> extra;
-    in-out property <length> extra-total;
     in-out property <[DetailChoice]> choices;
     // 参数为可选列的序号（choices 中的下标）。
     callback toggle-detail(int);
     callback reset-details();
-    // 把第 i 个显示中的列设为目标宽度（Rust 负责限制范围）；双击分隔线恢复默认宽度。
-    callback resize-detail(int, length);
-    callback reset-detail-width(int);
 }
 
 // 右键菜单的状态与动作：菜单弹出前由 Rust 读取所选进程的路径与命令行，决定各项是否可用。
@@ -152,160 +101,16 @@ export global ProcessMenu {
     callback window-op(int);
 }
 
-export component HeaderCell inherits Rectangle {
-    in property <string> text;
-    in property <bool> active;
-    in property <bool> descending;
-    in property <TextHorizontalAlignment> align: right;
-    in property <bool> resizable: true;
-    // 进程页的两行表头（#96）：`total` 为该列的整机占用（如“37%”），空串表示该列没有总量。
-    in property <bool> two-line: false;
-    in property <string> total;
-    callback clicked;
-    // 拖动分隔线：参数为本列的目标列宽；双击恢复默认宽度。
-    // 分隔线默认在左边缘（向左拖本列变宽）；`grip-right` 时在右边缘，只调本列，向右拖变宽。
-    callback resize(length);
-    callback reset();
-    in property <bool> grip-right: false;
-    // 右键按下：参数为指针的窗口坐标，由页面弹出列选择菜单。
-    callback context-menu(length, length);
-
-    // 按下分隔线时指针的窗口横坐标与当时的列宽。按指针的绝对位移求目标宽度：
-    // 横向滚动时列的左边缘不一定跟随指针移动，按相对按下点的偏移累加会失控。
-    property <length> drag-from;
-    property <length> drag-width;
-
-    background: touch.has-hover ? Theme.hover : transparent;
-    touch := TouchArea {
-        clicked => {
-            root.clicked();
-        }
-        pointer-event(e) => {
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
-                root.context-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
-        }
-    }
-
-    VerticalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        padding-top: root.two-line ? 4px : 0px;
-        padding-bottom: root.two-line ? 6px : 0px;
-        // 两行表头（进程页，#96）：上行大号整机占用，下行列名；没有总量的列上行留空，列名仍与其他列对齐。
-        if root.two-line: HorizontalLayout {
-            height: 22px;
-            Text {
-                horizontal-stretch: 1;
-                text: root.total;
-                horizontal-alignment: root.align;
-                vertical-alignment: bottom;
-                font-size: 17px;
-                color: Palette.foreground;
-                overflow: elide;
-            }
-            // 右对齐时与下行列名的右缘对齐：让出排序箭头的宽度与间距。
-            Rectangle {
-                width: root.align == TextHorizontalAlignment.right ? 14px : 0px;
-            }
-        }
-        HorizontalLayout {
-            spacing: 4px;
-            Text {
-                text: root.text;
-                horizontal-stretch: 1;
-                horizontal-alignment: root.align;
-                vertical-alignment: center;
-                font-size: 12px;
-                font-weight: root.active ? 600 : 400;
-                color: root.active ? Palette.foreground : Theme.subtle-text;
-                overflow: elide;
-            }
-
-            // 箭头固定 10px 高，直接放进布局会把这一行的最大高度限制成 10px，
-            // 单行表头的列名就贴到顶部；套一层不限高的 Rectangle 让这一行撑满表头高度。
-            Rectangle {
-                width: 10px;
-                Chevron {
-                    y: (parent.height - self.height) / 2;
-                    direction: root.descending ? 0 : 1;
-                    stroke: root.active ? Theme.subtle-text : transparent;
-                }
-            }
-        }
-    }
-
-    if root.resizable: Rectangle {
-        x: root.grip-right ? root.width - 5px : -3px;
-        width: 8px;
-        Rectangle {
-            x: 3px;
-            y: 8px;
-            width: 1px;
-            height: parent.height - 16px;
-            background: grip.has-hover || grip.pressed ? Palette.accent-background : Theme.divider;
-        }
-
-        grip := TouchArea {
-            mouse-cursor: col-resize;
-            pointer-event(e) => {
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    root.drag-from = self.absolute-position.x + self.mouse-x;
-                    root.drag-width = root.width;
-                }
-            }
-            moved => {
-                if self.pressed {
-                    let delta = self.absolute-position.x + self.mouse-x - root.drag-from;
-                    root.resize(root.grip-right ? root.drag-width + delta : root.drag-width - delta);
-                }
-            }
-            double-clicked => {
-                root.reset();
-            }
-        }
-    }
-}
-
-component ValueCell inherits Rectangle {
-    in property <string> text;
-    in property <float> heat;
-
-    background: Theme.heat.with-alpha(root.heat * (Theme.dark ? 0.32 : 0.42));
-    Text {
-        x: 10px;
-        width: parent.width - 28px;
-        height: parent.height;
-        text: root.text;
-        horizontal-alignment: right;
-        vertical-alignment: center;
-        color: Palette.foreground;
-    }
-}
-
-// “详细信息”列的单元格。
-component TextCell inherits Rectangle {
-    in property <string> text;
-    in property <bool> right;
-    in property <string> tip;
-
-    if root.tip != "" && label.preferred-width > label.width: Tooltip {
-        TipBox { text: root.tip; }
-    }
-    label := Text {
-        // 右对齐时与数值列一致；左对齐时与表头文字对齐（行整体比表头右移 10px，见 ProcessPage 的 header-padding）。
-        x: root.right ? 10px : 0px;
-        width: parent.width - (root.right ? 28px : 10px);
-        height: parent.height;
-        text: root.text;
-        horizontal-alignment: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
-        vertical-alignment: center;
-        overflow: elide;
-        color: Palette.foreground;
-    }
+// 资源列的单元格：底色随占用分档变化。
+component HeatCell inherits TableCell {
+    in property <int> heat;
+    right: true;
+    tint: Theme.heat-level(root.heat);
 }
 
 component ProcRowView inherits Rectangle {
+    in property <TableLayout> table;
+    private property <length> name-width: root.table.widths[0];
     in property <ProcRow> data;
     in property <bool> selected;
     callback select();
@@ -318,9 +123,9 @@ component ProcRowView inherits Rectangle {
     private property <bool> show-tag: root.exited || root.data.critical;
     private property <bool> hint-pid: !Columns.show-pid && root.data.hint-pid;
     // 手动拖窄名称列时把 PID 放到第二行，避免挤掉名称或状态、覆盖旁边的数值。
-    private property <bool> stack-pid: root.hint-pid && Columns.name-eff < (root.show-tag ? 216px : 164px);
+    private property <bool> stack-pid: root.hint-pid && root.name-width < (root.show-tag ? 216px : 164px);
     private property <length> indent: min(root.data.depth * 18px,
-        max(0px, Columns.name-eff - 110px - (root.hint-pid && !root.stack-pid ? 62px : 0px) - (root.show-tag ? 52px : 0px)));
+        max(0px, root.name-width - 110px - (root.hint-pid && !root.stack-pid ? 62px : 0px) - (root.show-tag ? 52px : 0px)));
     background: root.exited ? Theme.row-exited : root.selected ? Theme.selected : root.data.change == 1 ? Theme.row-new : touch.has-hover ? Theme.hover : transparent;
     border-width: root.selected && root.exited ? 1px : 0px;
     border-color: Theme.danger-text;
@@ -605,15 +410,16 @@ component ProcRowView inherits Rectangle {
         }
     }
 
-    HorizontalLayout {
+    Rectangle {
         HorizontalLayout {
-            width: Columns.name-eff;
+            x: 0px;
+            width: root.name-width;
             padding-left: 6px + root.indent;
             padding-right: root.stack-pid ? 4px : 10px;
             padding-bottom: root.stack-pid ? 12px : 0px;
             spacing: 4px;
 
-            if root.data.has-children || Columns.name-eff >= 160px: Rectangle {
+            Rectangle {
                 width: 18px;
                 expander := TouchArea {
                     enabled: root.data.has-children;
@@ -640,7 +446,7 @@ component ProcRowView inherits Rectangle {
                 }
             }
 
-            if Columns.name-eff >= 160px: Image {
+            Image {
                 y: (parent.height - self.height) / 2;
                 width: 16px;
                 height: 16px;
@@ -679,48 +485,31 @@ component ProcRowView inherits Rectangle {
             }
         }
 
-        if Columns.show-pid: ValueCell {
-            width: Columns.eff.pid;
-            text: root.data.pid;
-            heat: 0;
-        }
+        if Columns.show-pid: TableCell { table: root.table; column: 1; z: self.level; backdrop: root.background; right: true; text: root.data.pid; }
 
-        ValueCell {
-            width: Columns.eff.cpu;
-            text: root.data.cpu;
-            heat: root.data.cpu-heat;
-        }
+        HeatCell { table: root.table; column: 2; z: self.level; backdrop: root.background; text: root.data.cpu; heat: root.data.cpu-level; }
 
-        ValueCell {
-            width: Columns.eff.memory;
-            text: root.data.memory;
-            heat: root.data.memory-heat;
-        }
+        HeatCell { table: root.table; column: 3; z: self.level; backdrop: root.background; text: root.data.memory; heat: root.data.memory-level; }
 
-        ValueCell {
-            width: Columns.eff.disk;
-            text: root.data.disk;
-            heat: root.data.disk-heat;
-        }
+        HeatCell { table: root.table; column: 4; z: self.level; backdrop: root.background; text: root.data.disk; heat: root.data.disk-level; }
 
-        for t[i] in root.data.extra: TextCell {
-            width: Columns.extra-width(i, Columns.extra[i].width);
+        for t[i] in root.data.extra: TableCell {
+            table: root.table;
+            column: 5 + i; z: self.level;
+            backdrop: root.background;
             text: t;
             right: Columns.extra[i].right;
+            tint: Theme.heat-level(root.data.extra-levels[i]);
             tip: !Columns.extra[i].active-gpus ? "" : root.data.active-gpus-tip != "" ? root.data.active-gpus-tip : t;
-        }
-
-        // 与表头一致：列宽总和小于表格宽度时右侧留空。
-        Rectangle {
-            horizontal-stretch: 1;
         }
     }
 
     if root.stack-pid: Text {
-        x: 6px + root.indent;
+        // 与名称文字左对齐：让开箭头（18）、图标（16）及各自的间距（4）。
+        x: 6px + root.indent + 42px;
         y: parent.height - 13px;
         height: 13px;
-        width: Columns.name-eff - self.x;
+        width: root.name-width - self.x;
         text: "PID " + root.data.pid;
         font-size: 10px;
         color: Theme.subtle-text;
@@ -757,6 +546,13 @@ component ProcRowView inherits Rectangle {
     }
 }
 
+component ProcessHeader inherits ColumnHeader {
+    in property <int> sort;
+    in property <int> heat: -1;
+    two-line: true;
+    fill: Theme.heat-level(root.heat);
+}
+
 export component ProcessPage inherits Rectangle {
     in property <[ProcRow]> rows;
     in property <int> selected;
@@ -769,94 +565,11 @@ export component ProcessPage inherits Rectangle {
     callback end-process();
     callback end-tree();
 
-    // 表头右侧留白；其余宽度交给 Columns 分配。
-    property <length> header-padding: 10px;
-    // 表格（行与表头）的宽度：放得下所有列时等于页面宽度（名称列自动时填满，固定时右侧留空）；放不下时横向滚动。
-    property <length> rows-width: max(root.width, Columns.name-eff + Columns.pid-eff + Columns.eff.cpu + Columns.eff.memory + Columns.eff.disk + Columns.extra-eff + root.header-padding);
-
-    function sync-available() {
-        Columns.available = root.width - root.header-padding;
-    }
-
-    changed width => {
-        root.sync-available();
-    }
-
-    init => {
-        root.sync-available();
-    }
+    // 列序号：0 名称、1 PID、2 CPU、3 内存、4 磁盘、5+i 第 i 个“详细信息”列。
+    property <TableLayout> table: Tables.layout("process", root.width, Columns.show-pid ? -1 : 1, Tables.revision);
 
     function show-header-menu(x: length, y: length) {
         header-menu.show({ x: x - header-menu.absolute-position.x, y: y - header-menu.absolute-position.y });
-    }
-
-    // 表头分隔线在每列右边缘，只调它左边那一列；右侧各列宽度不变、跟着平移。
-    // 列序号：0 名称、1 PID、2 CPU、3 内存、4 磁盘、5+i 第 i 个“详细信息”列。
-    function col-min(k: int) -> length {
-        k == 0 ? Columns.name-fixed-min : k <= 4 ? Columns.min : Columns.detail-min
-    }
-
-    function col-max(k: int) -> length {
-        k == 0 ? Columns.name-fixed-max : k <= 4 ? Columns.max : Columns.detail-max
-    }
-
-    // 把名称列与基本列当前的有效宽度固化为设定值：名称列从自动填满转为固定宽度，
-    // 基本列不再因窗口宽度按比例缩放，之后改一列不会牵动其他列。
-    function freeze() {
-        if !Columns.auto {
-            return;
-        }
-        let n = Columns.name-eff;
-        let e = Columns.eff;
-        if Columns.gpu-index >= 0 {
-            Columns.resize-detail(Columns.gpu-index, Columns.share);
-        }
-        Columns.pid = e.pid;
-        Columns.cpu = e.cpu;
-        Columns.memory = e.memory;
-        Columns.disk = e.disk;
-        Columns.name = n;
-    }
-
-    function resize-col(k: int, target: length) {
-        root.freeze();
-        root.set-col(k, max(root.col-min(k), min(root.col-max(k), target)));
-    }
-
-    function set-col(k: int, w: length) {
-        if k == 0 {
-            Columns.name = w;
-        } else if k == 1 {
-            Columns.pid = w;
-        } else if k == 2 {
-            Columns.cpu = w;
-        } else if k == 3 {
-            Columns.memory = w;
-        } else if k == 4 {
-            Columns.disk = w;
-        } else {
-            Columns.resize-detail(k - 5, w);
-        }
-    }
-
-    // 双击分隔线：名称列回到自动填满；其他列恢复默认宽度（名称列保持固定，右侧各列平移）。
-    function reset-col(k: int) {
-        if k == 0 {
-            Columns.name = 0px;
-            return;
-        }
-        root.freeze();
-        if k == 1 {
-            Columns.pid = Columns.default-pid;
-        } else if k == 2 {
-            Columns.cpu = Columns.default-cpu;
-        } else if k == 3 {
-            Columns.memory = Columns.default-memory;
-        } else if k == 4 {
-            Columns.disk = Columns.default-disk;
-        } else {
-            Columns.reset-detail-width(k - 5);
-        }
     }
 
     // 只在名称未滚出左侧、选中行完整可见时允许直接结束。留半个逻辑像素的取整余量。
@@ -927,148 +640,113 @@ export component ProcessPage inherits Rectangle {
                 }
             }
 
-            // 与列表一起横向滚动；显式的 x/width 让表头的尺寸约束不传给页面。
-            HorizontalLayout {
-                x: list.content-x;
-                y: 0px;
-                width: root.rows-width;
-                height: parent.height;
-                padding-right: root.header-padding;
-                HeaderCell {
-                    two-line: true;
-                    width: Columns.name-eff;
-                    grip-right: true;
-                    resize(d) => {
-                        root.resize-col(0, d);
-                    }
-                    reset => {
-                        root.reset-col(0);
-                    }
+            TableHeader {
+                width: 100%;
+                height: 100%;
+                table: root.table;
+                scroll-x <=> list.content-x;
+                ProcessHeader {
+                    column: 0; z: self.level;
                     text: Columns.title-name;
-                    align: left;
-                    active: root.sort-key == 0;
+                    right: false;
+                    sort: 0;
+                    table: root.table;
+                    active: root.sort-key == self.sort;
                     descending: root.sort-descending;
                     clicked => {
-                        root.sort-by(0);
+                        root.sort-by(self.sort);
                     }
                     context-menu(x, y) => {
                         root.show-header-menu(x, y);
                     }
                 }
 
-                if Columns.show-pid: HeaderCell {
-                    two-line: true;
-                    width: Columns.eff.pid;
-                    grip-right: true;
-                    resize(d) => {
-                        root.resize-col(1, d);
-                    }
-                    reset => {
-                        root.reset-col(1);
-                    }
+                if Columns.show-pid: ProcessHeader {
+                    column: 1; z: self.level;
                     text: Columns.title-pid;
-                    active: root.sort-key == 1;
+                    right: true;
+                    sort: 1;
+                    table: root.table;
+                    active: root.sort-key == self.sort;
                     descending: root.sort-descending;
                     clicked => {
-                        root.sort-by(1);
+                        root.sort-by(self.sort);
                     }
                     context-menu(x, y) => {
                         root.show-header-menu(x, y);
                     }
                 }
 
-                HeaderCell {
-                    two-line: true;
-                    total: Columns.total-cpu;
-                    width: Columns.eff.cpu;
-                    grip-right: true;
-                    resize(d) => {
-                        root.resize-col(2, d);
-                    }
-                    reset => {
-                        root.reset-col(2);
-                    }
+                ProcessHeader {
+                    column: 2; z: self.level;
                     text: Columns.title-cpu;
-                    active: root.sort-key == 2;
+                    total: Columns.total-cpu;
+                    heat: Columns.level-cpu;
+                    right: true;
+                    sort: 2;
+                    table: root.table;
+                    active: root.sort-key == self.sort;
                     descending: root.sort-descending;
                     clicked => {
-                        root.sort-by(2);
+                        root.sort-by(self.sort);
                     }
                     context-menu(x, y) => {
                         root.show-header-menu(x, y);
                     }
                 }
 
-                HeaderCell {
-                    two-line: true;
-                    total: Columns.total-memory;
-                    width: Columns.eff.memory;
-                    grip-right: true;
-                    resize(d) => {
-                        root.resize-col(3, d);
-                    }
-                    reset => {
-                        root.reset-col(3);
-                    }
+                ProcessHeader {
+                    column: 3; z: self.level;
                     text: Columns.title-memory;
-                    active: root.sort-key == 3;
+                    total: Columns.total-memory;
+                    heat: Columns.level-memory;
+                    right: true;
+                    sort: 3;
+                    table: root.table;
+                    active: root.sort-key == self.sort;
                     descending: root.sort-descending;
                     clicked => {
-                        root.sort-by(3);
+                        root.sort-by(self.sort);
                     }
                     context-menu(x, y) => {
                         root.show-header-menu(x, y);
                     }
                 }
 
-                HeaderCell {
-                    two-line: true;
-                    total: Columns.total-disk;
-                    width: Columns.eff.disk;
-                    grip-right: true;
-                    resize(d) => {
-                        root.resize-col(4, d);
-                    }
-                    reset => {
-                        root.reset-col(4);
-                    }
+                ProcessHeader {
+                    column: 4; z: self.level;
                     text: Columns.title-disk;
-                    active: root.sort-key == 4;
+                    total: Columns.total-disk;
+                    heat: Columns.level-disk;
+                    right: true;
+                    sort: 4;
+                    table: root.table;
+                    active: root.sort-key == self.sort;
                     descending: root.sort-descending;
                     clicked => {
-                        root.sort-by(4);
+                        root.sort-by(self.sort);
                     }
                     context-menu(x, y) => {
                         root.show-header-menu(x, y);
                     }
                 }
 
-                for c[i] in Columns.extra: HeaderCell {
-                    two-line: true;
-                    total: c.total == 1 ? Columns.total-gpu : c.total == 2 ? Columns.total-network : "";
-                    width: Columns.extra-width(i, c.width);
+                for c[i] in Columns.extra: ProcessHeader {
+                    column: 5 + i; z: self.level;
                     text: c.title;
-                    align: c.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
-                    active: root.sort-key == c.sort;
+                    total: c.total == 1 ? Columns.total-gpu : c.total == 2 ? Columns.total-network : "";
+                    heat: c.total == 1 ? Columns.level-gpu : c.total == 2 ? Columns.level-network : -1;
+                    right: c.right;
+                    sort: c.sort;
+                    table: root.table;
+                    active: root.sort-key == self.sort;
                     descending: root.sort-descending;
                     clicked => {
-                        root.sort-by(c.sort);
-                    }
-                    grip-right: true;
-                    resize(w) => {
-                        root.resize-col(5 + i, w);
-                    }
-                    reset => {
-                        root.reset-col(5 + i);
+                        root.sort-by(self.sort);
                     }
                     context-menu(x, y) => {
                         root.show-header-menu(x, y);
                     }
-                }
-
-                // 名称列固定后列宽总和可能小于窗口：右侧留空。
-                Rectangle {
-                    horizontal-stretch: 1;
                 }
             }
 
@@ -1082,9 +760,10 @@ export component ProcessPage inherits Rectangle {
         Rectangle {
             vertical-stretch: 1;
             list := ListView {
-                content-width: root.rows-width;
+                content-width: root.table.row-width;
                 for row[i] in root.rows: ProcRowView {
-                    width: root.rows-width;
+                    width: root.table.row-width;
+                    table: root.table;
                     data: row;
                     selected: i == root.selected;
                     select => {

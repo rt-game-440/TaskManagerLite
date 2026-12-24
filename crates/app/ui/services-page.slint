@@ -1,7 +1,7 @@
 import { Button, Palette, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ShieldIcon } from "controls.slint";
-import { HeaderCell } from "process-page.slint";
+import { ColumnHeader, TableCell, TableHeader, TableLayout, Tables } from "table.slint";
 export struct ServiceRow { name: string, display-name: string, description: string, state: string, start-type: string, pid: int, group: string, can-start: bool, can-stop: bool }
 // 服务页的数据与回调，由 Rust 维护（见 controller/services_page.rs）。
 export global ServiceData {
@@ -40,11 +40,6 @@ export global ServiceData {
     callback menu-opening();
     callback set-start-type(int);
 }
-component Cell inherits Rectangle {
-    in property <string> text;
-    in property <bool> right;
-    Text { x: 10px; width: parent.width - 20px; height: 100%; text: root.text; overflow: elide; vertical-alignment: center; horizontal-alignment: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left; color: Palette.foreground; }
-}
 // 底栏按钮：需要管理员权限且未提权时在文字前显示盾牌。
 component ActionButton inherits Rectangle {
     in property <string> text;
@@ -64,6 +59,7 @@ component ActionButton inherits Rectangle {
     }
 }
 export component ServicesPage inherits Rectangle {
+    private property <TableLayout> table: Tables.layout("services", root.width, -1, Tables.revision);
     private property <int> hovered: -1;
     private property <length> hover-y;
     private property <bool> show-tip;
@@ -99,78 +95,80 @@ export component ServicesPage inherits Rectangle {
         Rectangle {
             height: 34px;
             background: Theme.surface-raised;
-            HorizontalLayout {
-                padding-left: 10px; padding-right: 10px; spacing: 0px;
-                HeaderCell { text: @tr("名称"); width: 170px; align: left; resizable: false; active: ServiceData.sort-key == 0; descending: ServiceData.descending; clicked => { ServiceData.sort(0); } }
-                HeaderCell { text: "PID"; width: 72px; resizable: false; active: ServiceData.sort-key == 1; descending: ServiceData.descending; clicked => { ServiceData.sort(1); } }
-                HeaderCell { text: @tr("显示名称"); horizontal-stretch: 1; align: left; resizable: false; active: ServiceData.sort-key == 2; descending: ServiceData.descending; clicked => { ServiceData.sort(2); } }
-                HeaderCell { text: @tr("状态"); width: 86px; align: left; resizable: false; active: ServiceData.sort-key == 3; descending: ServiceData.descending; clicked => { ServiceData.sort(3); } }
-                HeaderCell { text: @tr("启动类型"); width: 128px; align: left; resizable: false; active: ServiceData.sort-key == 4; descending: ServiceData.descending; clicked => { ServiceData.sort(4); } }
-                HeaderCell { text: @tr("组"); width: 150px; align: left; resizable: false; active: ServiceData.sort-key == 5; descending: ServiceData.descending; clicked => { ServiceData.sort(5); } }
+            TableHeader {
+                width: 100%; height: 100%;
+                table: root.table; scroll-x <=> list.content-x;
+                ColumnHeader { table: root.table; column: 0; z: self.level; backdrop: Theme.surface-raised; text: @tr("名称"); active: ServiceData.sort-key == 0; descending: ServiceData.descending; clicked => { ServiceData.sort(0); } }
+                ColumnHeader { table: root.table; column: 1; z: self.level; backdrop: Theme.surface-raised; text: "PID"; right: true; active: ServiceData.sort-key == 1; descending: ServiceData.descending; clicked => { ServiceData.sort(1); } }
+                ColumnHeader { table: root.table; column: 2; z: self.level; backdrop: Theme.surface-raised; text: @tr("显示名称"); active: ServiceData.sort-key == 2; descending: ServiceData.descending; clicked => { ServiceData.sort(2); } }
+                ColumnHeader { table: root.table; column: 3; z: self.level; backdrop: Theme.surface-raised; text: @tr("状态"); active: ServiceData.sort-key == 3; descending: ServiceData.descending; clicked => { ServiceData.sort(3); } }
+                ColumnHeader { table: root.table; column: 4; z: self.level; backdrop: Theme.surface-raised; text: @tr("启动类型"); active: ServiceData.sort-key == 4; descending: ServiceData.descending; clicked => { ServiceData.sort(4); } }
+                ColumnHeader { table: root.table; column: 5; z: self.level; backdrop: Theme.surface-raised; text: @tr("组"); active: ServiceData.sort-key == 5; descending: ServiceData.descending; clicked => { ServiceData.sort(5); } }
             }
         }
-        if ServiceData.no-match: Text {
-            text: @tr("没有匹配的服务");
-            color: Theme.subtle-text;
-            font-size: 14px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        Rectangle {
             vertical-stretch: 1;
-        }
-        if !ServiceData.no-match: ListView {
-            vertical-stretch: 1;
-            content-width: self.visible-width;
-            for row[i] in ServiceData.rows: Rectangle {
-                height: Theme.row-height;
-                background: ServiceData.selected == i ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
-                menu := ContextMenuArea {
-                    width: 100%;
-                    height: 100%;
-                    Menu {
+            list := ListView {
+                content-width: root.table.row-width;
+                for row[i] in ServiceData.rows: line := Rectangle {
+                    width: root.table.row-width;
+                    height: Theme.row-height;
+                    background: ServiceData.selected == i ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+                    menu := ContextMenuArea {
+                        width: 100%;
+                        height: 100%;
                         Menu {
-                            title: ServiceData.start-type-title;
-                            for label[k] in [@tr("自动"), @tr("自动（延迟启动）"), @tr("手动"), @tr("已禁用")]: MenuItem {
-                                title: label;
-                                icon: root.menu-shield;
-                                checkable: true;
-                                checked: ServiceData.start-type == k;
-                                enabled: ServiceData.can-set-start-type && !ServiceData.busy;
-                                activated => { ServiceData.set-start-type(k); }
+                            Menu {
+                                title: ServiceData.start-type-title;
+                                for label[k] in [@tr("自动"), @tr("自动（延迟启动）"), @tr("手动"), @tr("已禁用")]: MenuItem {
+                                    title: label;
+                                    icon: root.menu-shield;
+                                    checkable: true;
+                                    checked: ServiceData.start-type == k;
+                                    enabled: ServiceData.can-set-start-type && !ServiceData.busy;
+                                    activated => { ServiceData.set-start-type(k); }
+                                }
+                            }
+                            MenuSeparator {}
+                            MenuItem {
+                                title: @tr("转到进程");
+                                enabled: row.pid > 0;
+                                activated => { ServiceData.goto-process(); }
                             }
                         }
-                        MenuSeparator {}
-                        MenuItem {
-                            title: @tr("转到进程");
-                            enabled: row.pid > 0;
-                            activated => { ServiceData.goto-process(); }
+                    }
+                    Rectangle {
+                        TableCell { table: root.table; column: 0; z: self.level; backdrop: line.background; text: row.name; }
+                        TableCell { table: root.table; column: 1; z: self.level; backdrop: line.background; text: row.pid > 0 ? "\{row.pid}" : ""; right: true; }
+                        TableCell { table: root.table; column: 2; z: self.level; backdrop: line.background; text: row.display-name; }
+                        TableCell { table: root.table; column: 3; z: self.level; backdrop: line.background; text: row.state; }
+                        TableCell { table: root.table; column: 4; z: self.level; backdrop: line.background; text: row.start-type; }
+                        TableCell { table: root.table; column: 5; z: self.level; backdrop: line.background; text: row.group; }
+                    }
+                    touch := TouchArea {
+                        // TouchArea 会吞掉右键：右键按下时选中该行、读取菜单状态并弹出菜单。
+                        pointer-event(e) => {
+                            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                                ServiceData.selected = i;
+                                ServiceData.menu-opening();
+                                menu.show({ x: self.mouse-x, y: self.mouse-y });
+                            }
+                        }
+                        clicked => { ServiceData.selected = i; }
+                        double-clicked => { ServiceData.selected = i; ServiceData.goto-process(); }
+                        changed has-hover => {
+                            if self.has-hover { root.hovered = i; root.hover-y = self.absolute-position.y - root.absolute-position.y + self.height; }
+                            else if root.hovered == i { root.hovered = -1; }
                         }
                     }
                 }
-                HorizontalLayout {
-                    padding-left: 10px; padding-right: 10px; spacing: 0px;
-                    Cell { text: row.name; width: 170px; }
-                    Cell { text: row.pid > 0 ? "\{row.pid}" : ""; width: 72px; right: true; }
-                    Cell { text: row.display-name; horizontal-stretch: 1; }
-                    Cell { text: row.state; width: 86px; }
-                    Cell { text: row.start-type; width: 128px; }
-                    Cell { text: row.group; width: 150px; }
-                }
-                touch := TouchArea {
-                    // TouchArea 会吞掉右键：右键按下时选中该行、读取菜单状态并弹出菜单。
-                    pointer-event(e) => {
-                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
-                            ServiceData.selected = i;
-                            ServiceData.menu-opening();
-                            menu.show({ x: self.mouse-x, y: self.mouse-y });
-                        }
-                    }
-                    clicked => { ServiceData.selected = i; }
-                    double-clicked => { ServiceData.selected = i; ServiceData.goto-process(); }
-                    changed has-hover => {
-                        if self.has-hover { root.hovered = i; root.hover-y = self.absolute-position.y - root.absolute-position.y + self.height; }
-                        else if root.hovered == i { root.hovered = -1; }
-                    }
-                }
+            }
+            if ServiceData.no-match: Text {
+                text: @tr("没有匹配的服务");
+                color: Theme.subtle-text;
+                font-size: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
         Rectangle {

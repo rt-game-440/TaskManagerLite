@@ -47,10 +47,11 @@ use crate::history::Window;
 use crate::icons::{self, IconCache, IconWorker};
 use crate::logging::Log;
 use crate::sampling::{Command, SamplerHandle};
-use crate::settings::{self, ColumnWidths, Settings, Store};
+use crate::settings::{self, Settings, Store};
+use crate::tables::Tables;
 use crate::tray::{self, Event as TrayEvent, Tray};
 use crate::{
-    AppWindow, ColumnLayout, Columns, CpuData, DetailChoice, DetailHeader, ProcRow, Resource,
+    AppWindow, Columns, CpuData, DetailChoice, DetailHeader, ProcRow, Resource,
     ResourceKind, placement,
 };
 use cpu::CpuState;
@@ -112,6 +113,10 @@ pub struct Controller {
     /// 静态信息（用户名、路径等）的后台读取线程，第一次显示这类列时才创建。
     info_worker: OnceCell<InfoWorker>,
     sig_worker: OnceCell<crate::details::SigWorker>,
+    /// 全部列表的列宽。界面在求值布局时读取，写入时不得同时读界面属性。
+    tables: RefCell<Tables>,
+    /// 拖动换列的动画。
+    motion: columns::MotionState,
     /// 显示中的详细信息列（表头）与列选择菜单的选项；原地更新，见 `columns::assign`。
     detail_headers: Rc<VecModel<DetailHeader>>,
     detail_choices: Rc<VecModel<DetailChoice>>,
@@ -310,28 +315,14 @@ impl Controller {
         ui.set_history_window_index(settings.history_window.index());
         ui.set_perf_sidebar_width(settings.perf_sidebar_width as f32);
         let cols = ui.global::<Columns>();
-        cols.set_pid(settings.columns.pid);
-        cols.set_cpu(settings.columns.cpu);
-        cols.set_memory(settings.columns.memory);
-        cols.set_disk(settings.columns.disk);
-        cols.set_name(settings.name_width.unwrap_or(0.0));
         cols.set_show_pid(settings.show_pid);
-        // 列宽总和超出可用宽度时的有效列宽（保存值不变，窗口放大后自然恢复）。
-        cols.on_fit(|available, name_min, pid, cpu, memory, disk| {
-            let w = ColumnWidths {
-                pid,
-                cpu,
-                memory,
-                disk,
-            }
-            .fit(available, name_min);
-            ColumnLayout {
-                pid: w.pid,
-                cpu: w.cpu,
-                memory: w.memory,
-                disk: w.disk,
-            }
-        });
+        let mut tables = Tables::default();
+        tables.restore(&settings.tables);
+        tables.set_process_base(settings.name_width, settings.columns);
+        tables.set_details(&settings.details);
+        if let (Some(order), Some(t)) = (&settings.column_order, tables.get_mut(crate::tables::PROCESS)) {
+            t.set_order(order);
+        }
         let c = Rc::new(Self {
             startup_entries: RefCell::new(Vec::new()),
             startup_all: RefCell::new(Vec::new()),
@@ -362,6 +353,8 @@ impl Controller {
             }),
             info_worker: OnceCell::new(),
             sig_worker: OnceCell::new(),
+            tables: RefCell::new(tables),
+            motion: Default::default(),
             detail_headers: Rc::new(VecModel::default()),
             detail_choices: Rc::new(VecModel::default()),
             icon_px: Cell::new(0),
@@ -679,17 +672,16 @@ impl Controller {
         settings.perf_sidebar_width = (ui.get_perf_sidebar_width().round() as u32)
             .clamp(crate::settings::PERF_SIDEBAR_MIN, crate::settings::PERF_SIDEBAR_MAX);
         let cols = ui.global::<Columns>();
-        settings.columns = ColumnWidths {
-            pid: cols.get_pid(),
-            cpu: cols.get_cpu(),
-            memory: cols.get_memory(),
-            disk: cols.get_disk(),
+        {
+            let tables = self.tables.borrow();
+            (settings.name_width, settings.columns) = tables.process_base();
+            settings.tables = tables.changed();
+            settings.column_order = tables
+                .get(crate::tables::PROCESS)
+                .and_then(|t| t.order_ids())
+                .map(|ids| ids.into_iter().map(str::to_owned).collect());
         }
-        .clamped();
         settings.show_pid = cols.get_show_pid();
-        let name = cols.get_name();
-        settings.name_width = (name > 0.0)
-            .then(|| name.clamp(crate::settings::NAME_WIDTH_MIN, crate::settings::NAME_WIDTH_MAX));
         let result = store.save(&settings);
         drop(settings);
         let mut log = self.log.borrow_mut();
@@ -1138,6 +1130,11 @@ impl Controller {
         cols.set_total_disk(text(t.disk).into());
         cols.set_total_gpu(text(t.gpu).into());
         cols.set_total_network(text(t.network).into());
+        cols.set_level_cpu(crate::heat::total(t.cpu));
+        cols.set_level_memory(crate::heat::total(t.memory));
+        cols.set_level_disk(crate::heat::total(t.disk));
+        cols.set_level_gpu(crate::heat::total(t.gpu));
+        cols.set_level_network(crate::heat::total(t.network));
     }
 
     /// 迷你图的尺寸与 performance-page.slint 中 ResourceCard 的布局一致。
@@ -1412,9 +1409,9 @@ impl Controller {
                     cpu: cpu_text.into(),
                     memory: memory_text.into(),
                     disk: disk_text.into(),
-                    cpu_heat: (cpu / 40.0).min(1.0),
-                    memory_heat: (memory as f32 / (1024.0 * 1024.0 * 1024.0)).min(1.0),
-                    disk_heat: (disk / (20.0 * 1024.0 * 1024.0)).min(1.0) as f32,
+                    cpu_level: crate::heat::percent(cpu),
+                    memory_level: crate::heat::memory(memory),
+                    disk_level: crate::heat::disk(disk),
                     depth: r.depth as i32,
                     has_children: r.has_children,
                     expanded: r.expanded,
@@ -1437,6 +1434,7 @@ impl Controller {
                         .unwrap_or_else(|| self.blank_icon.clone()),
                     header: false,
                     extra: Self::detail_cells(s, p, r.totals.as_ref()),
+                    extra_levels: Self::detail_levels(s, p, r.totals.as_ref()),
                     active_gpus_tip: if show_active_gpus
                         && let Some(cards) = crate::details::active_gpus(p, r.totals.as_ref())
                         && cards.len() > 1
@@ -1617,8 +1615,11 @@ impl Controller {
 fn same_row(a: &ProcRow, b: &ProcRow) -> bool {
     a.extra.row_count() == b.extra.row_count()
         && a.extra.iter().zip(b.extra.iter()).all(|(x, y)| x == y)
+        && a.extra_levels.row_count() == b.extra_levels.row_count()
+        && a.extra_levels.iter().zip(b.extra_levels.iter()).all(|(x, y)| x == y)
         && ProcRow {
             extra: b.extra.clone(),
+            extra_levels: b.extra_levels.clone(),
             ..a.clone()
         } == *b
 }

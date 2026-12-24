@@ -1,6 +1,6 @@
 import { Button, Palette, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { HeaderCell } from "process-page.slint";
+import { ColumnHeader, TableCell, TableHeader, TableLayout, Tables } from "table.slint";
 // 一条连接（#77）。can-goto：PID 不为 0 且当前进程快照里有该进程，“转到进程”才可用。
 // icon：进程图标（#98），与进程页共用同一图标缓存；取不到时为默认图标，加载中为空白。
 export struct ConnectionRow { icon: image, name: string, pid: int, protocol: string, local: string, remote: string, state: string, can-goto: bool }
@@ -23,12 +23,8 @@ export global ConnectionData {
     callback sort(int);
     callback goto-process();
 }
-component Cell inherits Rectangle {
-    in property <string> text;
-    in property <bool> right;
-    Text { x: 10px; width: parent.width - 20px; height: 100%; text: root.text; overflow: elide; vertical-alignment: center; horizontal-alignment: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left; color: Palette.foreground; }
-}
 export component ConnectionsPage inherits Rectangle {
+    private property <TableLayout> table: Tables.layout("connections", root.width, -1, Tables.revision);
     private property <bool> has-selection: ConnectionData.selected >= 0 && ConnectionData.selected < ConnectionData.rows.length;
     private property <ConnectionRow> current: root.has-selection ? ConnectionData.rows[ConnectionData.selected] : { };
     init => { ConnectionData.refresh(); }
@@ -38,62 +34,63 @@ export component ConnectionsPage inherits Rectangle {
         Rectangle {
             height: 34px;
             background: Theme.surface-raised;
-            HorizontalLayout {
-                padding-left: 10px; padding-right: 10px; spacing: 0px;
-                HeaderCell { text: @tr("进程名"); min-width: 110px; horizontal-stretch: 1; align: left; resizable: false; active: ConnectionData.sort-key == 0; descending: ConnectionData.descending; clicked => { ConnectionData.sort(0); } }
-                HeaderCell { text: "PID"; width: 72px; resizable: false; active: ConnectionData.sort-key == 1; descending: ConnectionData.descending; clicked => { ConnectionData.sort(1); } }
-                HeaderCell { text: @tr("协议"); width: 64px; align: left; resizable: false; active: ConnectionData.sort-key == 2; descending: ConnectionData.descending; clicked => { ConnectionData.sort(2); } }
-                HeaderCell { text: @tr("本地地址"); min-width: 130px; horizontal-stretch: 1; align: left; resizable: false; active: ConnectionData.sort-key == 3; descending: ConnectionData.descending; clicked => { ConnectionData.sort(3); } }
-                HeaderCell { text: @tr("远程地址"); min-width: 130px; horizontal-stretch: 1; align: left; resizable: false; active: ConnectionData.sort-key == 4; descending: ConnectionData.descending; clicked => { ConnectionData.sort(4); } }
-                HeaderCell { text: @tr("状态"); width: 86px; align: left; resizable: false; active: ConnectionData.sort-key == 5; descending: ConnectionData.descending; clicked => { ConnectionData.sort(5); } }
+            TableHeader {
+                width: 100%; height: 100%;
+                table: root.table; scroll-x <=> list.content-x;
+                ColumnHeader { table: root.table; column: 0; z: self.level; backdrop: Theme.surface-raised; text: @tr("进程名"); active: ConnectionData.sort-key == 0; descending: ConnectionData.descending; clicked => { ConnectionData.sort(0); } }
+                ColumnHeader { table: root.table; column: 1; z: self.level; backdrop: Theme.surface-raised; text: "PID"; right: true; active: ConnectionData.sort-key == 1; descending: ConnectionData.descending; clicked => { ConnectionData.sort(1); } }
+                ColumnHeader { table: root.table; column: 2; z: self.level; backdrop: Theme.surface-raised; text: @tr("协议"); active: ConnectionData.sort-key == 2; descending: ConnectionData.descending; clicked => { ConnectionData.sort(2); } }
+                ColumnHeader { table: root.table; column: 3; z: self.level; backdrop: Theme.surface-raised; text: @tr("本地地址"); active: ConnectionData.sort-key == 3; descending: ConnectionData.descending; clicked => { ConnectionData.sort(3); } }
+                ColumnHeader { table: root.table; column: 4; z: self.level; backdrop: Theme.surface-raised; text: @tr("远程地址"); active: ConnectionData.sort-key == 4; descending: ConnectionData.descending; clicked => { ConnectionData.sort(4); } }
+                ColumnHeader { table: root.table; column: 5; z: self.level; backdrop: Theme.surface-raised; text: @tr("状态"); active: ConnectionData.sort-key == 5; descending: ConnectionData.descending; clicked => { ConnectionData.sort(5); } }
             }
         }
-        if ConnectionData.no-match: Text {
-            text: @tr("没有匹配的连接");
-            color: Theme.subtle-text;
-            font-size: 14px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        Rectangle {
             vertical-stretch: 1;
-        }
-        if !ConnectionData.no-match: ListView {
-            vertical-stretch: 1;
-            content-width: self.visible-width;
-            for row[i] in ConnectionData.rows: Rectangle {
-                height: Theme.row-height;
-                background: ConnectionData.selected == i ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
-                menu := ContextMenuArea {
-                    width: 100%;
-                    height: 100%;
-                    Menu {
-                        MenuItem {
-                            title: @tr("转到进程");
-                            enabled: row.can-goto;
-                            activated => { ConnectionData.goto-process(); }
+            list := ListView {
+                content-width: root.table.row-width;
+                for row[i] in ConnectionData.rows: line := Rectangle {
+                    width: root.table.row-width;
+                    height: Theme.row-height;
+                    background: ConnectionData.selected == i ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+                    menu := ContextMenuArea {
+                        width: 100%;
+                        height: 100%;
+                        Menu {
+                            MenuItem {
+                                title: @tr("转到进程");
+                                enabled: row.can-goto;
+                                activated => { ConnectionData.goto-process(); }
+                            }
                         }
                     }
-                }
-                HorizontalLayout {
-                    padding-left: 10px; padding-right: 10px; spacing: 0px;
-                    Image { y: (parent.height - self.height) / 2; width: 16px; height: 16px; source: row.icon; image-fit: contain; }
-                    Cell { text: row.name; min-width: 94px; horizontal-stretch: 1; }
-                    Cell { text: "\{row.pid}"; width: 72px; right: true; }
-                    Cell { text: row.protocol; width: 64px; }
-                    Cell { text: row.local; min-width: 130px; horizontal-stretch: 1; }
-                    Cell { text: row.remote; min-width: 130px; horizontal-stretch: 1; }
-                    Cell { text: row.state; width: 86px; }
-                }
-                touch := TouchArea {
-                    // TouchArea 会吞掉右键：右键按下时选中该行并弹出菜单。
-                    pointer-event(e) => {
-                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
-                            ConnectionData.selected = i;
-                            menu.show({ x: self.mouse-x, y: self.mouse-y });
-                        }
+                    Rectangle {
+                        TableCell { table: root.table; column: 0; z: self.level; backdrop: line.background; text: row.name; has-icon: true; icon: row.icon; }
+                        TableCell { table: root.table; column: 1; z: self.level; backdrop: line.background; text: "\{row.pid}"; right: true; }
+                        TableCell { table: root.table; column: 2; z: self.level; backdrop: line.background; text: row.protocol; }
+                        TableCell { table: root.table; column: 3; z: self.level; backdrop: line.background; text: row.local; }
+                        TableCell { table: root.table; column: 4; z: self.level; backdrop: line.background; text: row.remote; }
+                        TableCell { table: root.table; column: 5; z: self.level; backdrop: line.background; text: row.state; }
                     }
-                    clicked => { ConnectionData.selected = i; }
-                    double-clicked => { ConnectionData.selected = i; ConnectionData.goto-process(); }
+                    touch := TouchArea {
+                        // TouchArea 会吞掉右键：右键按下时选中该行并弹出菜单。
+                        pointer-event(e) => {
+                            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                                ConnectionData.selected = i;
+                                menu.show({ x: self.mouse-x, y: self.mouse-y });
+                            }
+                        }
+                        clicked => { ConnectionData.selected = i; }
+                        double-clicked => { ConnectionData.selected = i; ConnectionData.goto-process(); }
+                    }
                 }
+            }
+            if ConnectionData.no-match: Text {
+                text: @tr("没有匹配的连接");
+                color: Theme.subtle-text;
+                font-size: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
         Rectangle {

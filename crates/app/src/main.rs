@@ -5,6 +5,7 @@ mod details;
 mod file_dialog;
 mod format;
 mod header_totals;
+mod heat;
 mod history;
 mod highlight;
 mod i18n;
@@ -16,6 +17,8 @@ mod placement;
 mod sampling;
 mod screenshot;
 mod settings;
+mod column_motion;
+mod tables;
 mod texts;
 mod tray;
 #[cfg(all(test, feature = "renderer-software"))]
