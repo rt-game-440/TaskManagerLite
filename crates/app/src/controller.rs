@@ -16,6 +16,7 @@ use tml_core::{
     build_group_view, build_view, end_process,
 };
 
+mod background;
 mod columns;
 mod connections_page;
 mod cpu;
@@ -36,8 +37,6 @@ mod dump;
 mod suspend;
 mod window_ops;
 
-pub use services_page::SERVICES_PAGE;
-
 pub use columns::sort_index as detail_sort_index;
 mod resources;
 
@@ -51,34 +50,12 @@ use crate::settings::{self, Settings, Store};
 use crate::tables::Tables;
 use crate::tray::{self, Event as TrayEvent, Tray};
 use crate::{
-    AppWindow, Columns, CpuData, DetailChoice, DetailHeader, ProcRow, Resource,
-    ResourceKind, placement,
+    AppWindow, Columns, ConfirmKind, CpuData, DetailChoice, DetailHeader, Page, ProcRow, Resource,
+    ResourceKind, StatusKind, placement,
 };
 use cpu::CpuState;
 use resources::{Edit, Instance, ResourceSet};
 
-const STATUS_ENDED: i32 = 1;
-const STATUS_DENIED: i32 = 2;
-const STATUS_GONE: i32 = 3;
-const STATUS_ELEVATION_CANCELLED: i32 = 4;
-const STATUS_ERROR: i32 = 5;
-
-const CONFIRM_CRITICAL: i32 = 1;
-const CONFIRM_TREE: i32 = 2;
-/// 导出的 CSV 含命令行、路径等敏感列：导出前提示（`name` 为列名）。
-const CONFIRM_EXPORT: i32 = 3;
-/// 把进程优先级设为“实时”（`name` 为进程名，目标进程在 `pending` 里）。
-const CONFIRM_REALTIME: i32 = 4;
-/// 对应用及其全部后代开启 / 关闭效率模式（`name` 为应用名，目标进程在 `pending` 里，`descendants` 为进程总数）。
-const CONFIRM_ECO: i32 = 5;
-/// 挂起关键进程或多个进程（`name` 为进程名 / 应用名，目标进程在 `pending` 里，`descendants` 为进程总数）。
-const CONFIRM_SUSPEND: i32 = 6;
-/// 退出前提示：本程序挂起的进程退出后仍保持挂起（`descendants` 为这些进程的个数）。
-const CONFIRM_EXIT_SUSPENDED: i32 = 7;
-/// 创建完整转储前的确认（`name` 为进程名，`descendants` 为估算体积 MB，-1 表示未知，目标进程在 `dump.pending`）。
-const CONFIRM_DUMP: i32 = 8;
-/// 转储创建完成的提示（`name` 为文件名），可打开所在文件夹。
-const CONFIRM_DUMP_DONE: i32 = 9;
 /// 隐藏启动时托盘图标创建失败的重试次数（每秒一次）。
 const TRAY_RETRIES: u32 = 30;
 
@@ -664,7 +641,7 @@ impl Controller {
         settings.interval_index = ui.get_interval_index();
         // 设置页不记录，记录进入它之前的页面。
         settings.page = match ui.get_page() {
-            2 => ui.get_page_before_settings(),
+            Page::Settings => ui.get_page_before_settings(),
             p => p,
         };
         settings.always_on_top = ui.get_pinned();
@@ -1521,7 +1498,7 @@ impl Controller {
             return;
         };
         if critical {
-            self.ask(CONFIRM_CRITICAL, vec![key], name, 0, true);
+            self.ask(ConfirmKind::Critical, vec![key], name, 0, true);
         } else {
             self.end(key, name);
         }
@@ -1529,7 +1506,7 @@ impl Controller {
 
     fn ask(
         &self,
-        kind: i32,
+        kind: ConfirmKind,
         keys: Vec<ProcessKey>,
         name: String,
         descendants: i32,
@@ -1546,42 +1523,23 @@ impl Controller {
     fn confirm(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let kind = ui.get_confirm_kind();
-        ui.set_confirm_kind(0);
-        if kind == CONFIRM_EXPORT {
-            self.confirm_export();
-            return;
-        }
-        if kind == CONFIRM_REALTIME {
-            self.confirm_realtime();
-            return;
-        }
-        if kind == CONFIRM_ECO {
-            self.confirm_eco();
-            return;
-        }
-        if kind == CONFIRM_SUSPEND {
-            self.confirm_suspend();
-            return;
-        }
-        if kind == CONFIRM_EXIT_SUSPENDED {
-            self.confirm_exit_suspended();
-            return;
-        }
-        if kind == CONFIRM_DUMP {
-            self.confirm_dump();
-            return;
-        }
-        if kind == CONFIRM_DUMP_DONE {
-            self.confirm_dump_done();
-            return;
-        }
-        if kind == CONFIRM_TREE {
-            self.confirm_tree(ui.get_confirm_name().to_string());
-        } else if kind == CONFIRM_CRITICAL {
-            let key = self.state.borrow_mut().pending.pop();
-            if let Some(key) = key {
-                self.end(key, ui.get_confirm_name().to_string());
+        ui.set_confirm_kind(ConfirmKind::None);
+        match kind {
+            ConfirmKind::None => {}
+            ConfirmKind::Critical => {
+                let key = self.state.borrow_mut().pending.pop();
+                if let Some(key) = key {
+                    self.end(key, ui.get_confirm_name().to_string());
+                }
             }
+            ConfirmKind::Tree => self.confirm_tree(ui.get_confirm_name().to_string()),
+            ConfirmKind::Export => self.confirm_export(),
+            ConfirmKind::Realtime => self.confirm_realtime(),
+            ConfirmKind::Eco => self.confirm_eco(),
+            ConfirmKind::Suspend => self.confirm_suspend(),
+            ConfirmKind::ExitSuspended => self.confirm_exit_suspended(),
+            ConfirmKind::Dump => self.confirm_dump(),
+            ConfirmKind::DumpDone => self.confirm_dump_done(),
         }
     }
 
@@ -1591,10 +1549,10 @@ impl Controller {
             self.log.borrow_mut().end_error("结束进程", key.pid, error);
         }
         match result {
-            Ok(()) => self.report(STATUS_ENDED, name),
-            Err(EndError::Gone) => self.report(STATUS_GONE, name),
-            Err(EndError::AccessDenied) => self.report(STATUS_DENIED, name),
-            Err(EndError::Other(error)) => self.report(STATUS_ERROR, error.to_string()),
+            Ok(()) => self.report(StatusKind::Ended, name),
+            Err(EndError::Gone) => self.report(StatusKind::Gone, name),
+            Err(EndError::AccessDenied) => self.report(StatusKind::Denied, name),
+            Err(EndError::Other(error)) => self.report(StatusKind::Error, error.to_string()),
         }
         self.sampler.send(Command::Wake);
     }
@@ -1605,7 +1563,7 @@ impl Controller {
         if tml_core::relaunch_elevated() {
             let _ = slint::quit_event_loop();
         } else if let Some(ui) = self.ui.upgrade() {
-            ui.set_status_kind(STATUS_ELEVATION_CANCELLED);
+            ui.set_status_kind(StatusKind::ElevationCancelled);
         }
     }
 }

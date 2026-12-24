@@ -194,7 +194,7 @@ fn screenshot_fixture(test: &str, output_var: &str) -> Option<(AppWindow, Rc<Con
 fn peak_hover_uses_historical_processes_and_device_ids() {
     use slint::platform::{WindowEvent, update_timers_and_animations};
     let Some((ui, c, shots)) = screenshot_fixture("peak_hover_uses_historical_processes_and_device_ids", "TML_PEAK_SHOTS") else { return };
-    ui.set_page(crate::settings::PERFORMANCE_PAGE);
+    ui.set_page(Page::Performance);
     let window = ui.window();
     window.set_size(slint::LogicalSize::new(1024.0, 680.0));
     c.on_sample(sample(0.0, Some(vec![])));
@@ -358,7 +358,7 @@ fn paused_tree_cannot_target_a_reused_pid() {
     c.update_control_menu(&ui);
     assert!(!ui.global::<crate::ProcessMenu>().get_can_end_tree());
     ui.invoke_end_tree();
-    assert_eq!(ui.get_confirm_kind(), 0, "暂停后不能沿用旧行发起确认");
+    assert_eq!(ui.get_confirm_kind(), ConfirmKind::None, "暂停后不能沿用旧行发起确认");
     assert!(!c.end_tree.busy.get());
 }
 
@@ -378,7 +378,7 @@ fn ghost_selection_is_read_only_even_when_paused() {
     assert!(!c.reveal_pid(71));
     ui.invoke_select(0);
     ui.invoke_end_tree();
-    assert_eq!(ui.get_confirm_kind(), 0);
+    assert_eq!(ui.get_confirm_kind(), ConfirmKind::None);
     let s = c.state.borrow();
     assert_eq!(s.selected, Some(proc.key), "保留复制所需的选择");
     let ghost = &s.snapshot.processes[0];
@@ -463,7 +463,7 @@ fn every_page_table_stops_at_minimum_and_survives_restart() {
     for i in [2, 5, 13] {
         cols.invoke_toggle_detail(i);
     }
-    for (page, name) in [(0, "process"), (3, "startup"), (4, "services"), (5, "connections")] {
+    for (page, name) in [(Page::Processes, "process"), (Page::Startup, "startup"), (Page::Services, "services"), (Page::Connections, "connections")] {
         ui.set_page(page);
         ui.window().dispatch_event(WindowEvent::PointerExited);
         ui.window().take_snapshot().unwrap();
@@ -552,7 +552,7 @@ fn returning_process_is_not_counted_as_a_ghost() {
 
 #[test]
 fn connections_page_survives_settings_round_trip() {
-    for page in [0, 1, 3, SERVICES_PAGE, connections_page::CONNECTIONS_PAGE] {
+    for page in [Page::Processes, Page::Performance, Page::Startup, Page::Services, Page::Connections] {
         let mut s = Settings::default();
         s.page = page;
         let saved = s.to_json();
@@ -659,7 +659,7 @@ fn dragging_a_header_reorders_columns() {
     let order = |name: &str| c.tables.borrow().get(name).unwrap().order.clone();
     let settle = || (0..200).for_each(|_| c.step_motion(0.008, true));
     let motion = |name: &str| table_layout(&ui, name).motion;
-    for (page, name) in [(0, "process"), (3, "startup"), (4, "services"), (5, "connections")] {
+    for (page, name) in [(Page::Processes, "process"), (Page::Startup, "startup"), (Page::Services, "services"), (Page::Connections, "connections")] {
         ui.set_page(page);
         send(WindowEvent::PointerExited);
         ui.window().take_snapshot().unwrap();
@@ -673,7 +673,7 @@ fn dragging_a_header_reorders_columns() {
         mv(left + 24.0);
         assert!(motion(name).row_data(3).unwrap().level == 0);
         up(left + 24.0);
-        if page == 0 {
+        if page == Page::Processes {
             assert_ne!(ui.get_sort_key(), sort, "单击表头仍然排序");
         }
         let sort = ui.get_sort_key();
@@ -858,4 +858,12 @@ fn column_drag_frames() {
         send(WindowEvent::PointerReleased { position: at(0.0), button: Left });
         cols.invoke_reset_details();
     }
+}
+
+/// `退出前提示 confirm_kind=7` 这类钩子输出按声明顺序取编号，scripts/ 依赖它。
+#[test]
+fn confirm_kind_numbers_stay_stable() {
+    assert_eq!(ConfirmKind::None as i32, 0);
+    assert_eq!(ConfirmKind::ExitSuspended as i32, 7);
+    assert_eq!(ConfirmKind::DumpDone as i32, 9);
 }

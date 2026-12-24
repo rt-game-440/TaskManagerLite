@@ -3,6 +3,7 @@
 //! 启动（含等待 UAC）与“浏览…”的文件选择都在后台线程里完成，界面线程只负责显示状态。
 //! 日志只记录开始、成功、失败与错误码，不记录输入的命令行。
 
+use super::background::spawn_then;
 use super::*;
 use crate::{RunTaskData, file_dialog, texts};
 use std::path::PathBuf;
@@ -51,19 +52,12 @@ impl Controller {
         data.set_error("".into());
         data.set_busy(true);
         self.log.borrow_mut().line(format!("运行新任务 开始 管理员={admin}"));
-        let spawned = std::thread::Builder::new().name("run-task".into()).spawn({
-            let input = input.clone();
-            move || {
-                let result = tml_core::run_task(&input, admin);
-                let _ = slint::invoke_from_event_loop(move || {
-                    crate::CONTROLLER.with(|c| {
-                        if let Some(c) = c.borrow().as_ref() {
-                            c.finish_run_task(&input, admin, result);
-                        }
-                    })
-                });
-            }
-        });
+        let (task, shown) = (input.clone(), input.clone());
+        let spawned = spawn_then(
+            "run-task",
+            move || tml_core::run_task(&task, admin),
+            move |c, result| c.finish_run_task(&shown, admin, result),
+        );
         if let Err(e) = spawned {
             self.finish_run_task(&input, admin, Err(RunError::System(tml_core::SystemError::from(e))));
         }
@@ -103,16 +97,11 @@ impl Controller {
         data.set_busy(true);
         let owner = self.with_active(mini::hwnd_of).flatten().map_or(0, |h| h.0 as isize);
         self.log.borrow_mut().line("运行新任务 浏览 打开文件选择对话框");
-        let spawned = std::thread::Builder::new().name("run-task-browse".into()).spawn(move || {
-            let picked = file_dialog::pick_file(owner, texts::browse_title(), &texts::browse_filters());
-            let _ = slint::invoke_from_event_loop(move || {
-                crate::CONTROLLER.with(|c| {
-                    if let Some(c) = c.borrow().as_ref() {
-                        c.finish_browse(picked);
-                    }
-                })
-            });
-        });
+        let spawned = spawn_then(
+            "run-task-browse",
+            move || file_dialog::pick_file(owner, texts::browse_title(), &texts::browse_filters()),
+            |c, picked| c.finish_browse(picked),
+        );
         if spawned.is_err() {
             self.finish_browse(None);
         }

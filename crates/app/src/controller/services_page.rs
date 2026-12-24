@@ -1,12 +1,11 @@
 use crate::i18n::{tr, trf};
+use super::background::spawn_then;
 use super::*;
 use crate::{ServiceData, ServiceRow};
 use std::sync::{Arc, Mutex};
 use crate::texts;
 use tml_core::services::{Action, Service, ServiceError, ServiceList, StartType, StartTypeBlock};
 
-/// 服务页的页面编号（与 app.slint 中的 `page` 一致）。
-pub const SERVICES_PAGE: i32 = 4;
 
 /// 服务页的界面线程状态。
 #[derive(Default)]
@@ -109,7 +108,7 @@ impl Controller {
             }
         });
         // 恢复到服务页时，组件的 init 可能早于回调绑定。
-        if ui.get_page() == SERVICES_PAGE {
+        if ui.get_page() == Page::Services {
             self.services_work(None, true);
         }
     }
@@ -118,14 +117,14 @@ impl Controller {
     pub fn queue_service_action(&self, spec: &str) {
         *self.services.hook.borrow_mut() = Some(spec.to_owned());
         if let Some(ui) = self.ui.upgrade() {
-            ui.set_page(SERVICES_PAGE);
+            ui.set_page(Page::Services);
         }
     }
 
     /// 每次完整采样后调用：服务页可见时按采样间隔刷新状态，不可见时什么也不做。
     pub(super) fn services_tick(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if ui.get_page() != SERVICES_PAGE
+        if ui.get_page() != Page::Services
             || ui.global::<ServiceData>().get_busy()
             || self.services.loading.get()
         {
@@ -183,9 +182,9 @@ impl Controller {
             ui.global::<ServiceData>().set_has_source(false);
         }
         let list = self.services.list.clone();
-        let work = std::thread::Builder::new()
-            .name("services".into())
-            .spawn(move || {
+        let work = spawn_then(
+            "services",
+            move || {
                 let note = action.as_ref().map(|(name, display, action, elevate)| {
                     let result = tml_core::services::control(name, *action, *elevate);
                     let text = match &result {
@@ -211,15 +210,10 @@ impl Controller {
                     }
                     list.list()
                 };
-                let elapsed = started.elapsed();
-                let _ = slint::invoke_from_event_loop(move || {
-                    crate::CONTROLLER.with(|cell| {
-                        if let Some(c) = cell.borrow().clone() {
-                            c.services_done(seq, note, result, elapsed);
-                        }
-                    });
-                });
-            });
+                (note, result, started.elapsed())
+            },
+            move |c, (note, result, elapsed)| c.services_done(seq, note, result, elapsed),
+        );
         if let Err(e) = work {
             self.services.loading.set(false);
             if let Some(ui) = self.ui.upgrade() {
@@ -322,11 +316,11 @@ impl Controller {
         data.set_selected(-1);
         self.services.goto_pid.set(pid);
         self.show_services();
-        if ui.get_page() == SERVICES_PAGE {
+        if ui.get_page() == Page::Services {
             // 已在服务页：不会重新进入，主动重新枚举。
             self.services_work(None, true);
         } else {
-            ui.set_page(SERVICES_PAGE);
+            ui.set_page(Page::Services);
         }
     }
 
@@ -370,7 +364,7 @@ impl Controller {
         let Some(service) = self.selected_service().filter(|s| s.pid > 0) else { return };
         let Some(ui) = self.ui.upgrade() else { return };
         if self.reveal_pid(service.pid) {
-            ui.set_page(0);
+            ui.set_page(Page::Processes);
             ui.invoke_show_selected();
             self.log.borrow_mut().line(format!(
                 "服务页 跳转到进程 服务={} PID={} 行={}",

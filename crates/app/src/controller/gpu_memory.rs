@@ -157,7 +157,7 @@ impl Controller {
         let data = ui.global::<GpuMemoryData>();
         let s = self.state.borrow();
         let id = s.resources.selected();
-        if ui.get_page() != settings::PERFORMANCE_PAGE || data.get_open() || s.mini
+        if ui.get_page() != Page::Performance || data.get_open() || s.mini
             || !s.gpus.iter().any(|g| g.id == id) { return; }
         self.gpu_memory.summary(&data, &s.gpus, id);
         data.set_sort_key(4);

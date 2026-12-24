@@ -15,13 +15,32 @@ use tml_core::{DetailColumn, SortKey, ViewMode};
 
 use crate::details::{self, Shown};
 use crate::history::Window;
-use crate::tables;
+use crate::{Page, tables};
 
 const FILE_NAME: &str = "settings.json";
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 /// 性能页在侧边栏和设置文件中共用的页码。
-pub const PERFORMANCE_PAGE: i32 = 1;
+impl Page {
+    /// 设置文件里的页面编号（与界面日志里的 `page=` 一致）。
+    pub fn number(self) -> i32 {
+        match self {
+            Page::Processes => 0,
+            Page::Performance => 1,
+            Page::Settings => 2,
+            Page::Startup => 3,
+            Page::Services => 4,
+            Page::Connections => 5,
+        }
+    }
+
+    /// 可从设置恢复的页面；设置页不记录，编号 2 与越界值一样无效。
+    fn from_saved_number(number: i32) -> Option<Self> {
+        [Page::Processes, Page::Performance, Page::Startup, Page::Services, Page::Connections]
+            .into_iter()
+            .find(|p| p.number() == number)
+    }
+}
 pub const DEFAULT_INTERVAL_INDEX: i32 = 1;
 
 /// 刷新选项与实际间隔的映射，暂停时不安排定时采样。
@@ -103,7 +122,7 @@ pub struct Settings {
     pub sort_key: SortKey,
     pub descending: bool,
     /// 0 = 进程，1 = 性能，3 = 启动项，4 = 服务，5 = 连接。设置页（2）不记录：恢复其之前的页面。
-    pub page: i32,
+    pub page: Page,
     /// 性能页选中的资源实例 id（`cpu`、`memory`、`disk`、`network`……）。
     pub resource: String,
     pub columns: ColumnWidths,
@@ -161,7 +180,7 @@ impl Default for Settings {
             view: ViewMode::Flat,
             sort_key: SortKey::Cpu,
             descending: true,
-            page: 0,
+            page: Page::Processes,
             resource: "cpu".into(),
             columns: ColumnWidths::default(),
             tables: Vec::new(),
@@ -314,7 +333,7 @@ fn number(v: f32) -> Value {
 impl Settings {
     /// 只为启动时直接可见、正在刷新的性能页提前采集计数器。
     pub fn performance_start_interval(&self, autostart: bool) -> Option<Duration> {
-        if self.page == PERFORMANCE_PAGE && !self.mini.active && !autostart {
+        if self.page == Page::Performance && !self.mini.active && !autostart {
             sampling_interval(self.interval_index)
         } else {
             None
@@ -400,9 +419,7 @@ impl Settings {
                 s.descending = d;
             }
         }
-        if let Some(p) = int::<i32>(o, "page")
-            && matches!(p, 0 | PERFORMANCE_PAGE | 3..=5)
-        {
+        if let Some(p) = int::<i32>(o, "page").and_then(Page::from_saved_number) {
             s.page = p;
         }
         if let Some(r) = o.get("resource").and_then(Value::as_str)
@@ -554,7 +571,7 @@ impl Settings {
         sort.insert("key".into(), sort_key_name(self.sort_key).into());
         sort.insert("descending".into(), self.descending.into());
         o.insert("sort".into(), Value::Object(sort));
-        o.insert("page".into(), self.page.into());
+        o.insert("page".into(), self.page.number().into());
         o.insert("resource".into(), self.resource.clone().into());
         let mut c = Map::new();
         c.insert("pid".into(), number(self.columns.pid));
@@ -683,7 +700,7 @@ mod tests {
     fn performance_start_uses_the_saved_interval_only_for_a_visible_live_page() {
         let mut settings = Settings::default();
         assert_eq!(settings.performance_start_interval(false), None);
-        settings.page = PERFORMANCE_PAGE;
+        settings.page = Page::Performance;
         for (index, millis) in [(0, 500), (1, 1000), (2, 2000)] {
             settings.interval_index = index;
             assert_eq!(settings.performance_start_interval(false), Some(Duration::from_millis(millis)));
@@ -704,7 +721,7 @@ mod tests {
             view: ViewMode::Group,
             sort_key: SortKey::Memory,
             descending: false,
-            page: 1,
+            page: Page::Performance,
             resource: "network".into(),
             columns: ColumnWidths { pid: 90.0, cpu: 94.5, memory: 140.0, disk: 200.0 },
             name_width: Some(310.5),
@@ -995,8 +1012,29 @@ mod tests {
         assert_eq!(s.sort_key, SortKey::Name);
         // 方向缺失：名称列默认升序。
         assert!(!s.descending);
-        assert_eq!(s.page, 0);
+        assert_eq!(s.page, Page::Processes);
         assert_eq!(s.window, None);
+    }
+
+    #[test]
+    fn 页面仍按数字读写() {
+        let saved = [
+            (0, Page::Processes),
+            (1, Page::Performance),
+            (3, Page::Startup),
+            (4, Page::Services),
+            (5, Page::Connections),
+        ];
+        for (number, page) in saved {
+            let s = parse(&format!(r#"{{"page": {number}}}"#));
+            assert_eq!(s.page, page);
+            let written: Value = serde_json::from_str(&s.to_json()).unwrap();
+            assert_eq!(written["page"], number);
+        }
+        // 设置页、越界值与类型不对都回到默认页。
+        for bad in ["2", "-1", "6", "1.5", r#""1""#] {
+            assert_eq!(parse(&format!(r#"{{"page": {bad}}}"#)).page, Page::Processes, "{bad}");
+        }
     }
 
     #[test]
@@ -1020,7 +1058,7 @@ mod tests {
                 "columns": {"pid": 1, "cpu": 99999, "memory": -5}}"#,
         );
         assert_eq!(s.interval_index, 1);
-        assert_eq!(s.page, 0);
+        assert_eq!(s.page, Page::Processes);
         assert_eq!(s.window, None);
         assert_eq!(s.columns.pid, tables::PROCESS_COLUMNS[1].min);
         assert_eq!(s.columns.cpu, tables::MAX_WIDTH);
@@ -1115,7 +1153,7 @@ mod tests {
         let s = sample();
         store.save(&s).unwrap();
         assert_eq!(store.load().unwrap(), (s.clone(), LoadOutcome::Loaded));
-        let s2 = Settings { view: ViewMode::Flat, page: 0, ..s };
+        let s2 = Settings { view: ViewMode::Flat, page: Page::Processes, ..s };
         store.save(&s2).unwrap();
         assert_eq!(store.load().unwrap(), (s2, LoadOutcome::Loaded));
         let names: Vec<_> =

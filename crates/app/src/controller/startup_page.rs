@@ -1,4 +1,5 @@
 use crate::i18n::{tr, trf};
+use super::background::spawn_then;
 use super::*;
 use crate::texts;
 use crate::{StartupData, StartupRow};
@@ -47,7 +48,7 @@ impl Controller {
             }
         });
         // 恢复到启动项页时，组件的 init 可能早于回调绑定。
-        if ui.get_page() == 3 {
+        if ui.get_page() == Page::Startup {
             self.startup_work(false);
         }
     }
@@ -67,9 +68,9 @@ impl Controller {
         data.set_has_source(false);
         data.set_busy(true);
         let px = crate::icons::physical_size(ui.window().scale_factor());
-        let work = std::thread::Builder::new()
-            .name("startup-items".into())
-            .spawn(move || {
+        let work = spawn_then(
+            "startup-items",
+            move || {
                 let result = if toggle {
                     let e = entry.as_ref().unwrap();
                     tml_core::startup::set(e, !e.enabled)
@@ -85,19 +86,16 @@ impl Controller {
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
                     .join(tr("；"));
-                let _ = slint::invoke_from_event_loop(move || {
-                    crate::CONTROLLER.with(|cell| {
-                        let Some(c) = cell.borrow().clone() else {
-                            return;
-                        };
-                        let Some(ui) = c.ui.upgrade() else { return };
-                        ui.global::<StartupData>().set_has_source(!entries.is_empty());
-                        *c.startup_all.borrow_mut() = entries.into_iter().zip(icons).collect();
-                        c.show_startup(Some(note));
-                        ui.global::<StartupData>().set_busy(false);
-                    });
-                });
-            });
+                (entries, icons, note)
+            },
+            |c, (entries, icons, note)| {
+                let Some(ui) = c.ui.upgrade() else { return };
+                ui.global::<StartupData>().set_has_source(!entries.is_empty());
+                *c.startup_all.borrow_mut() = entries.into_iter().zip(icons).collect();
+                c.show_startup(Some(note));
+                ui.global::<StartupData>().set_busy(false);
+            },
+        );
         if let Err(e) = work {
             data.set_busy(false);
             data.set_note(trf("无法创建后台线程：{0}", &[&e]).into());

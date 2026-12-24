@@ -12,11 +12,6 @@ use std::collections::HashMap;
 
 use tml_core::{ControlState, PriorityClass, ProcessControlError};
 
-const STATUS_ERROR: i32 = 5;
-const STATUS_PRIORITY_SET: i32 = 10;
-const STATUS_AFFINITY_SET: i32 = 11;
-const STATUS_ECO: i32 = 12;
-
 /// 效率模式（#68）的应用层状态。
 ///
 /// 优先级联动策略：开启效率模式 = 节流 + 优先级降为“低”。本程序按 PID + 创建时间记住**开启前**的优先级
@@ -212,13 +207,13 @@ impl Controller {
         let keys = eco_targets(&self.state.borrow().snapshot, key, is_app, std::process::id());
         if keys.is_empty() {
             self.log.borrow_mut().line(format!("效率模式 拒绝 pid={} 原因=受保护", key.pid));
-            self.report(STATUS_ERROR, failure(tr("效率模式"), texts::eco_disabled_reason(true)));
+            self.report(StatusKind::Error, failure(tr("效率模式"), texts::eco_disabled_reason(true)));
             return;
         }
         if keys.len() > 1 {
             self.eco.pending_on.set(on);
             let count = keys.len() as i32;
-            self.ask(CONFIRM_ECO, keys, name, count, false);
+            self.ask(ConfirmKind::Eco, keys, name, count, false);
             if let Some(ui) = self.ui.upgrade() {
                 ui.set_confirm_eco_on(on);
             }
@@ -291,12 +286,12 @@ impl Controller {
             }
         }
         match (keys.len(), last_error.as_ref(), single) {
-            (1, Some(e), _) => self.report(STATUS_ERROR, failure(tr("效率模式"), &texts::process_control_error(e))),
+            (1, Some(e), _) => self.report(StatusKind::Error, failure(tr("效率模式"), &texts::process_control_error(e))),
             (1, None, Some(o)) => {
                 let text = if on { texts::eco_enabled(name) } else { texts::eco_disabled(name, o.priority) };
-                self.report(STATUS_ECO, text);
+                self.report(StatusKind::Eco, text);
             }
-            _ => self.report(if ok == 0 { STATUS_ERROR } else { STATUS_ECO }, texts::eco_batch(name, on, ok, failed)),
+            _ => self.report(if ok == 0 { StatusKind::Error } else { StatusKind::Eco }, texts::eco_batch(name, on, ok, failed)),
         }
         // 立即补采一次，“效率模式”“优先级”列在下一次采样内更新。
         self.sampler.send(Command::Wake);
@@ -309,7 +304,7 @@ impl Controller {
         let Some((key, name, _)) = self.selected_process() else { return };
         if class == PriorityClass::Realtime {
             // 实时可能让系统失去响应：先确认。
-            self.ask(CONFIRM_REALTIME, vec![key], name, 0, false);
+            self.ask(ConfirmKind::Realtime, vec![key], name, 0, false);
         } else {
             self.apply_priority(key, &name, class);
         }
@@ -334,7 +329,7 @@ impl Controller {
                     class.key(),
                     actual.key()
                 ));
-                self.report(STATUS_PRIORITY_SET, texts::priority_applied(name, class, actual));
+                self.report(StatusKind::PrioritySet, texts::priority_applied(name, class, actual));
             }
             Err(e) => {
                 self.log.borrow_mut().line(format!(
@@ -343,7 +338,7 @@ impl Controller {
                     class.key(),
                     e.code()
                 ));
-                self.report(STATUS_ERROR, failure(tr("设置优先级"), &texts::process_control_error(&e)));
+                self.report(StatusKind::Error, failure(tr("设置优先级"), &texts::process_control_error(&e)));
             }
         }
         // 立即补采一次，“优先级”列在下一次采样内更新。
@@ -380,7 +375,7 @@ impl Controller {
             }
             Err(e) => {
                 self.log.borrow_mut().line(format!("设置亲和性 读取失败 pid={} 错误码={}", key.pid, e.code()));
-                self.report(STATUS_ERROR, failure(tr("设置亲和性"), &texts::process_control_error(&e)));
+                self.report(StatusKind::Error, failure(tr("设置亲和性"), &texts::process_control_error(&e)));
             }
         }
     }
@@ -424,7 +419,7 @@ impl Controller {
                 data.set_error("".into());
                 ui.invoke_close_affinity();
                 *self.affinity_target.borrow_mut() = None;
-                self.report(STATUS_AFFINITY_SET, texts::affinity_applied(&name, selected, available));
+                self.report(StatusKind::AffinitySet, texts::affinity_applied(&name, selected, available));
                 self.sampler.send(Command::Wake);
             }
             Err(e) => {

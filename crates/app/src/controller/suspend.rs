@@ -19,9 +19,6 @@ use crate::{ProcessMenu, texts};
 use texts::MenuBlock;
 use tml_core::{ControlState, ProcessControlError};
 
-const STATUS_ERROR: i32 = 5;
-const STATUS_SUSPEND: i32 = 13;
-
 /// 挂起 / 恢复的应用层状态。
 #[derive(Default)]
 pub struct SuspendState {
@@ -191,7 +188,7 @@ impl Controller {
             } else {
                 tr("没有处于挂起状态的进程").to_string()
             };
-            self.report(STATUS_ERROR, failure(action, &reason));
+            self.report(StatusKind::Error, failure(action, &reason));
             return;
         }
         if suspend && suspend_needs_confirm(&targets) {
@@ -202,7 +199,7 @@ impl Controller {
                 targets.critical
             ));
             let count = targets.keys.len() as i32;
-            self.ask(CONFIRM_SUSPEND, targets.keys, name, count, targets.critical);
+            self.ask(ConfirmKind::Suspend, targets.keys, name, count, targets.critical);
         } else {
             self.apply_suspend(&targets.keys, &name, suspend);
         }
@@ -241,9 +238,9 @@ impl Controller {
             }
         }
         match (keys.len(), last_error.as_ref()) {
-            (1, Some(e)) => self.report(STATUS_ERROR, failure(action, &texts::process_control_error(e))),
+            (1, Some(e)) => self.report(StatusKind::Error, failure(action, &texts::process_control_error(e))),
             _ => self.report(
-                if ok == 0 { STATUS_ERROR } else { STATUS_SUSPEND },
+                if ok == 0 { StatusKind::Error } else { StatusKind::Suspend },
                 texts::suspend_result(name, suspend, ok, failed),
             ),
         }
@@ -256,7 +253,7 @@ impl Controller {
     pub(super) fn try_exit(&self) -> bool {
         let Some(ui) = self.ui.upgrade() else { return true };
         let enabled = self.store.is_some() || self.suspend.force_exit_prompt.get();
-        let showing = ui.get_confirm_kind() == CONFIRM_EXIT_SUSPENDED;
+        let showing = ui.get_confirm_kind() == ConfirmKind::ExitSuspended;
         let alive = if enabled && !showing {
             let mine: Vec<ProcessKey> = self.suspend.mine.borrow().iter().copied().collect();
             tml_core::still_suspended(&mine)
@@ -280,7 +277,7 @@ impl Controller {
                     self.exit_mini();
                 }
                 self.show_window();
-                self.ask(CONFIRM_EXIT_SUSPENDED, Vec::new(), String::new(), count as i32, false);
+                self.ask(ConfirmKind::ExitSuspended, Vec::new(), String::new(), count as i32, false);
                 false
             }
         }

@@ -16,8 +16,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use super::{Controller, State};
 use crate::history::Hover;
 use crate::hover::{self, Input, Shown};
-use crate::settings::PERFORMANCE_PAGE;
-use crate::{AppWindow, CpuData, GraphHover, ResourceKind};
+use crate::{AppWindow, CpuData, GraphHover, Page, ResourceKind};
 
 /// 钩子默认等多少秒再读（让曲线上有足够的历史）。
 const HOOK_DELAY_SECS: u64 = 12;
@@ -130,7 +129,7 @@ impl Controller {
     pub(super) fn refresh_hover(&self, s: &State) {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(pos) = self.hover.pos.get() else { return };
-        if ui.get_page() != PERFORMANCE_PAGE {
+        if ui.get_page() != Page::Performance {
             return self.hide_hover();
         }
         let Some((shown, drawn)) = self.hover_at(s, &ui, pos) else { return self.hide_hover() };
@@ -171,7 +170,7 @@ impl Controller {
         };
         let id = self.state.borrow().resources.instances().iter().find(|i| i.kind == kind).map(|i| i.id.clone());
         let Some(id) = id else { return self.log.borrow_mut().line(format!("悬停 钩子 曲线={curve} 状态=没有这类曲线")) };
-        ui.set_page(PERFORMANCE_PAGE);
+        ui.set_page(Page::Performance);
         self.select_resource(&id);
         let s = self.state.borrow();
         let Some(drawn) = s.drawn.get() else { return self.log.borrow_mut().line(format!("悬停 钩子 曲线={curve} 状态=尚未画出曲线")) };

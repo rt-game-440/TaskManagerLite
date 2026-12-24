@@ -20,16 +20,14 @@ use tml_core::{
     build_view,
 };
 
+use super::background::spawn_then;
 use super::process_menu::failure;
 use super::resources::Instance;
-use super::{CONFIRM_EXPORT, Controller, STATUS_ERROR, State, basic_texts, mini, row_values};
+use super::{ConfirmKind, Controller, State, StatusKind, basic_texts, mini, row_values};
 use crate::details::{self, Shown};
 use crate::format::History;
 use crate::texts::{self, ExportError, ExportKind, PerfMetric};
 use crate::{AppWindow, Columns, ProcessMenu, ResourceKind, file_dialog};
-
-const STATUS_EXPORTED: i32 = 8;
-const STATUS_ROW_COPIED: i32 = 9;
 
 /// 导出的运行状态。
 #[derive(Default)]
@@ -324,14 +322,14 @@ impl Controller {
         };
         let action = texts::copy_row_action();
         match copied {
-            None => self.report(STATUS_ERROR, failure(action, texts::no_selected_row())),
+            None => self.report(StatusKind::Error, failure(action, texts::no_selected_row())),
             Some((name, line, columns)) => {
                 if tml_core::set_clipboard_text(&line) {
                     self.log.borrow_mut().line(format!("复制所选行 成功 列={columns}"));
-                    self.report(STATUS_ROW_COPIED, name);
+                    self.report(StatusKind::RowCopied, name);
                 } else {
                     self.log.borrow_mut().line("复制所选行 失败 剪贴板被占用");
-                    self.report(STATUS_ERROR, failure(action, tr("剪贴板被占用")));
+                    self.report(StatusKind::Error, failure(action, tr("剪贴板被占用")));
                 }
             }
         }
@@ -360,7 +358,7 @@ impl Controller {
 
     fn export_failed(&self, e: ExportError) {
         self.log.borrow_mut().line(format!("导出 失败 原因={e:?}"));
-        self.report(STATUS_ERROR, failure(texts::export_action(), texts::export_error(e)));
+        self.report(StatusKind::Error, failure(texts::export_action(), texts::export_error(e)));
     }
 
     /// 进程页“导出为 CSV…”：有敏感列时先提示，确认后才弹保存对话框。
@@ -383,7 +381,7 @@ impl Controller {
             .join(texts::list_separator());
         self.log.borrow_mut().line(format!("导出 进程列表 含敏感列 个数={} 等待确认", sensitive.len()));
         *self.export.pending.borrow_mut() = Some((ExportKind::Process, rows));
-        self.ask(CONFIRM_EXPORT, Vec::new(), names, 0, false);
+        self.ask(ConfirmKind::Export, Vec::new(), names, 0, false);
     }
 
     /// 用户在敏感列提示里点了“继续导出”。
@@ -420,8 +418,8 @@ impl Controller {
             shape.0,
             shape.1
         ));
-        let spawned = std::thread::Builder::new().name("export-csv".into()).spawn(move || {
-            let outcome = match file_dialog::pick_save_file(
+        let work = move || {
+            match file_dialog::pick_save_file(
                 owner,
                 texts::export_save_title(kind),
                 &name,
@@ -433,15 +431,9 @@ impl Controller {
                     Ok(()) => Outcome::Saved(path),
                     Err(e) => Outcome::Failed(path, e),
                 },
-            };
-            let _ = slint::invoke_from_event_loop(move || {
-                crate::CONTROLLER.with(|c| {
-                    if let Some(c) = c.borrow().as_ref() {
-                        c.finish_export(kind, shape, outcome);
-                    }
-                })
-            });
-        });
+            }
+        };
+        let spawned = spawn_then("export-csv", work, move |c, outcome| c.finish_export(kind, shape, outcome));
         if let Err(e) = spawned {
             self.finish_export(kind, shape, Outcome::Failed(PathBuf::new(), SystemError::from(e)));
         }
@@ -455,14 +447,14 @@ impl Controller {
         match outcome {
             Outcome::Saved(path) => {
                 self.log.borrow_mut().line(format!("导出 {what} 成功 行={data_rows} 列={columns}"));
-                self.report(STATUS_EXPORTED, file_name(&path));
+                self.report(StatusKind::Exported, file_name(&path));
             }
             Outcome::Cancelled => self.log.borrow_mut().line(format!("导出 {what} 已取消")),
             Outcome::Failed(path, e) => {
                 let code = e.win32_code().map_or_else(|| tr("无").to_owned(), |c| c.to_string());
                 self.log.borrow_mut().line(format!("导出 {what} 失败 错误码={code}"));
                 let reason = texts::export_write_error(&file_name(&path), &e);
-                self.report(STATUS_ERROR, failure(texts::export_action(), &reason));
+                self.report(StatusKind::Error, failure(texts::export_action(), &reason));
             }
         }
     }

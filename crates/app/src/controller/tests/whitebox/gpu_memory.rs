@@ -45,7 +45,7 @@ fn frame(request: Option<GpuMemoryRequest>, n: u32) -> Sample {
 }
 
 fn prepare(ui: &AppWindow, c: &Controller) {
-    ui.set_page(settings::PERFORMANCE_PAGE);
+    ui.set_page(Page::Performance);
     ui.window().set_size(slint::LogicalSize::new(1080.0, 700.0));
     c.on_sample(frame(None, 4));
     assert!(c.select_resource("gpu:b:0"));
@@ -187,9 +187,9 @@ fn pause_refresh_and_close() {
     ui.window().take_snapshot().unwrap();
     click(&ui, 22.0, 120.0);
     assert!(!data.get_open());
-    assert_eq!(ui.get_page(), settings::PERFORMANCE_PAGE);
+    assert_eq!(ui.get_page(), Page::Performance);
     data.invoke_show();
-    ui.set_page(0);
+    ui.set_page(Page::Processes);
     update_timers_and_animations();
     assert!(!data.get_open());
 }
@@ -199,7 +199,7 @@ fn pause_refresh_and_close() {
 fn live_gpu_memory() {
     let ui = crate::toolbar_fit::headless_window();
     let mut settings = Settings::default();
-    settings.page = settings::PERFORMANCE_PAGE;
+    settings.page = Page::Performance;
     settings.interval_index = 0;
     settings.details.clear();
     let (tx, rx) = std::sync::mpsc::channel();

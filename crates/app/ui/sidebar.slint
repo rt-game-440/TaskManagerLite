@@ -1,6 +1,7 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { TipBox } from "controls.slint";
+import { Page } from "types.slint";
 
 // 侧边栏图标，全部是 16×16 描边路径，图形外框的中心都在 (8, 8)。
 // kind：0 进程（列表），1 性能（心电曲线），2 启动项（电源），3 服务（四宫格），4 设置（齿轮），5 菜单（三横线），6 运行（命令提示符“>_”），7 连接（双向箭头）。
@@ -90,14 +91,13 @@ component NavItem inherits Rectangle {
     }
 }
 
-// 页面编号：0 进程，1 性能，2 设置，3 启动项，4 服务，5 连接（与 AppWindow.page 一致）。
 // `wide` 为真时图标加文字，否则只有图标。折叠偏好 `expanded` 由用户用顶部菜单按钮切换，窗口过窄时界面不论偏好都收成图标。
 export component Sidebar inherits Rectangle {
-    in property <int> page;
+    in property <Page> page;
     in property <bool> wide;
     // 窗口够宽，菜单按钮才有意义。
     in property <bool> can-toggle;
-    callback page-selected(int);
+    callback page-selected(Page);
     callback settings-clicked();
     callback toggle-clicked();
     // 运行新任务：动作项，不是页面入口。
@@ -125,9 +125,9 @@ export component Sidebar inherits Rectangle {
             text: @tr("进程");
             icon: 0;
             wide: root.wide;
-            active: root.page == 0;
+            active: root.page == Page.processes;
             clicked => {
-                root.page-selected(0);
+                root.page-selected(Page.processes);
             }
         }
 
@@ -135,9 +135,9 @@ export component Sidebar inherits Rectangle {
             text: @tr("性能");
             icon: 1;
             wide: root.wide;
-            active: root.page == 1;
+            active: root.page == Page.performance;
             clicked => {
-                root.page-selected(1);
+                root.page-selected(Page.performance);
             }
         }
 
@@ -145,9 +145,9 @@ export component Sidebar inherits Rectangle {
             text: @tr("启动项");
             icon: 2;
             wide: root.wide;
-            active: root.page == 3;
+            active: root.page == Page.startup;
             clicked => {
-                root.page-selected(3);
+                root.page-selected(Page.startup);
             }
         }
 
@@ -155,9 +155,9 @@ export component Sidebar inherits Rectangle {
             text: @tr("服务");
             icon: 3;
             wide: root.wide;
-            active: root.page == 4;
+            active: root.page == Page.services;
             clicked => {
-                root.page-selected(4);
+                root.page-selected(Page.services);
             }
         }
 
@@ -165,9 +165,9 @@ export component Sidebar inherits Rectangle {
             text: @tr("连接");
             icon: 7;
             wide: root.wide;
-            active: root.page == 5;
+            active: root.page == Page.connections;
             clicked => {
-                root.page-selected(5);
+                root.page-selected(Page.connections);
             }
         }
 
@@ -192,7 +192,7 @@ export component Sidebar inherits Rectangle {
             text: @tr("设置");
             icon: 4;
             wide: root.wide;
-            active: root.page == 2;
+            active: root.page == Page.settings;
             clicked => {
                 root.settings-clicked();
             }
