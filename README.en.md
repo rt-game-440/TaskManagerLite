@@ -44,7 +44,7 @@ Settings → Appearance → Language offers Follow system, 简体中文 and Engl
 
 ## Download
 
-Get the installer `TaskManagerLite-<version>-setup.exe` from [GitHub Releases](https://github.com/djp440/TaskManagerLite/releases); the `.sha256` file next to it can be used to verify the download. It installs to `Program Files` (administrator approval required) and can optionally replace Windows Task Manager; uninstalling undoes the replacement. The UI is in Chinese.
+Get the installer `TaskManagerLite-<version>-setup.exe` from [GitHub Releases](https://github.com/rt-game-440/TaskManagerLite/releases); the `.sha256` file next to it can be used to verify the download. It installs to `Program Files` (administrator approval required) and can optionally replace Windows Task Manager; uninstalling undoes the replacement. The UI is in Chinese.
 
 ## Build from source
 

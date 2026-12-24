@@ -12,7 +12,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
 
-Repo: `djp440/TaskManagerLite` (public). `gh` infers it from `git remote -v` when run inside this clone.
+Repo: `rt-game-440/TaskManagerLite` (public). `gh` infers it from `git remote -v` when run inside this clone.
 
 ## Pull requests as a triage surface
 

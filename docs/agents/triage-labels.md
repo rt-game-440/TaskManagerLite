@@ -12,4 +12,4 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
-All five labels already exist on `djp440/TaskManagerLite`. Edit the "Label in our tracker" column if the vocabulary changes.
+All five labels already exist on `rt-game-440/TaskManagerLite`. Edit the "Label in our tracker" column if the vocabulary changes.

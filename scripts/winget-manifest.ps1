@@ -14,7 +14,7 @@ if (-not $Version) {
 }
 $id = 'djp440.TaskManagerLite'
 $schema = '1.10.0'
-$repo = 'https://github.com/djp440/TaskManagerLite'
+$repo = 'https://github.com/rt-game-440/TaskManagerLite'
 $url = "$repo/releases/download/v$Version/TaskManagerLite-$Version-setup.exe"
 
 if ($Installer) {
@@ -55,7 +55,7 @@ Installers:
 Write-Manifest "$id.locale.en-US.yaml" 'defaultLocale' @"
 PackageLocale: en-US
 Publisher: djp440
-PublisherUrl: https://github.com/djp440
+PublisherUrl: https://github.com/rt-game-440
 PublisherSupportUrl: $repo/issues
 PackageName: TaskManagerLite
 PackageUrl: $repo
