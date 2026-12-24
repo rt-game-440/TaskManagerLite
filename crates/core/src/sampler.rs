@@ -41,6 +41,8 @@ pub enum DiskSource {
 
 pub struct Sample {
     pub gpus: Vec<crate::Gpu>,
+    /// 仅在请求显存明细且进行完整采样时返回。
+    pub gpu_memory: Option<crate::GpuMemorySample>,
     /// 卡片曲线读数，按稳定实例 id 关联；None 表示尚无有效基线。
     pub readings: Vec<(String, Option<f64>)>,
     pub networks: Vec<crate::NetworkAdapter>,
@@ -97,6 +99,7 @@ impl GpuCounter {
 #[derive(Default)]
 pub struct Sampler {
     gpu: GpuCounter,
+    gpu_memory: Option<crate::gpu::MemoryProbe>,
     physical: Option<crate::disks::PhysicalCounters>,
     performance_ready_at: Option<Instant>,
     query: ProcessQuery,
@@ -143,6 +146,15 @@ impl Sampler {
     /// 仅在“正使用的 GPU”列可见时记录各进程的活跃显卡，与百分比列独立。
     pub fn track_active_gpus(&mut self, on: bool) {
         self.track_active_gpus = on;
+    }
+
+    /// 关闭时立即释放额外查询。开启后直到下一次完整快照才创建计数器。
+    pub fn track_gpu_memory(&mut self, request: Option<crate::GpuMemoryRequest>) {
+        self.gpu_memory = request.map(crate::gpu::MemoryProbe::new);
+    }
+
+    pub fn retry_gpu_memory(&mut self) {
+        if let Some(probe) = &mut self.gpu_memory { probe.retry_failed(); }
     }
 
     /// 开启后每次完整采样都按进程读取效率模式状态（填入 `Process::eco_mode`，#68）。
@@ -317,6 +329,9 @@ impl Sampler {
             ),
             _ => Vec::new(),
         };
+        let gpu_memory = self.gpu_memory.as_mut()
+            .filter(|_| scope == Scope::Full)
+            .map(|probe| probe.sample(full.then_some(&snapshot.processes)));
         if full && self.track_eco_mode {
             crate::procctl::apply_eco_modes(&mut snapshot.processes);
         }
@@ -343,6 +358,7 @@ impl Sampler {
         Sample {
             peaks,
             gpus,
+            gpu_memory,
             readings,
             networks,
             disks,
@@ -485,6 +501,24 @@ mod tests {
         s.sample_scope(Scope::Metrics);
         assert_eq!(s.performance_ready_at(), None);
         assert!(!matches!(s.gpu, GpuCounter::Pending));
+    }
+
+    #[test]
+    fn gpu_memory_requires_request_and_full_snapshot() {
+        let mut s = Sampler::default();
+        assert!(s.sample().gpu_memory.is_none());
+        let request = crate::GpuMemoryRequest { id: "gpu:luid_test:0".into(), generation: 1 };
+        s.track_gpu_memory(Some(request.clone()));
+        assert!(s.sample_scope(Scope::Metrics).gpu_memory.is_none());
+        let failed = s.sample_with(Scope::Full, |_| Err(windows::Win32::Foundation::E_FAIL.into()));
+        let sample = failed.gpu_memory.unwrap();
+        assert_eq!(sample.request, request);
+        assert_eq!(sample.error, Some(crate::GpuMemoryError::NoSnapshot));
+        assert!(sample.entries.is_empty());
+        assert_eq!(s.sample().gpu_memory.unwrap().request, request);
+        s.track_gpu_memory(None);
+        assert!(s.gpu_memory.is_none());
+        assert!(s.sample().gpu_memory.is_none());
     }
 
     #[test]

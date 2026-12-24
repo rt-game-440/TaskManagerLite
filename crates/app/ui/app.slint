@@ -20,6 +20,8 @@ import { RunTaskData, RunTaskDialog } from "run-task.slint";
 export { RunTaskData }
 import { AffinityData, AffinityDialog, CpuBox } from "affinity.slint";
 export { AffinityData, CpuBox }
+import { GpuMemoryData, GpuMemoryDialog, GpuMemoryRow } from "gpu-memory.slint";
+export { GpuMemoryData, GpuMemoryRow }
 
 export { ColumnLayout, GraphHover, MemoryView, ProcRow, Resource, ResourceKind, ResourceTint, StatItem, Columns, ProcessMenu, MiniWindow, OpacityChoice, SettingsData, ProcessDetailsWindow, ModuleRow, ThreadRow }
 export { CoreGraph, CpuData, GridLayout } from "cpu-detail.slint";
@@ -498,6 +500,13 @@ export component AppWindow inherits Window {
         keys.focus();
     }
 
+    public function close-gpu-memory() {
+        if GpuMemoryData.open {
+            GpuMemoryData.close();
+            keys.focus();
+        }
+    }
+
     // F5：复用各页面进入时的刷新入口；进程页与性能页立即补采一次。
     function refresh-page() {
         root.ui-event("refresh page=\{root.page}");
@@ -550,6 +559,11 @@ export component AppWindow inherits Window {
                     return accept;
                 }
                 return reject;
+            }
+            if GpuMemoryData.open {
+                if event.text == Key.Escape { root.close-gpu-memory(); }
+                if event.text == Key.F5 && !event.repeat { root.refresh-page(); }
+                return accept;
             }
             if RunTaskData.open {
                 // 对话框自己的输入框处理按键；焦点意外留在这里时 Esc 仍能关闭它。
@@ -905,6 +919,7 @@ export component AppWindow inherits Window {
 
                         perf-page := PerformancePage {
                             visible: root.page == 1;
+                            short-window: root.height < 584px;
                             resources: root.resources;
                             memory: root.memory-view;
                             selected-resource: root.selected-resource;
@@ -916,6 +931,10 @@ export component AppWindow inherits Window {
                             }
                             resource-selected(id) => {
                                 root.resource-selected(id);
+                            }
+                            show-gpu-memory => {
+                                keys.focus();
+                                GpuMemoryData.show();
                             }
                             graph-resized => {
                                 root.graph-resized();
@@ -1052,6 +1071,13 @@ export component AppWindow inherits Window {
         }
     }
 
+    if GpuMemoryData.open: GpuMemoryDialog {
+        paused: root.interval-index == 3;
+        dismiss => { root.close-gpu-memory(); }
+        refresh => { root.refresh-page(); }
+        toggle-pause => { root.toggle-pause(); }
+    }
+
     if root.confirm-kind != 0: ConfirmDialog {
         kind: root.confirm-kind;
         name: root.confirm-name;
@@ -1082,6 +1108,7 @@ export component AppWindow inherits Window {
     }
 
     changed page => {
+        if root.page != 1 { root.close-gpu-memory(); }
         root.ui-event("page=\{root.page}");
         // 离开服务页时清除“按进程过滤”（#85），下次进入显示完整列表。
         if root.page != 4 && ServiceData.filter-pid != 0 {

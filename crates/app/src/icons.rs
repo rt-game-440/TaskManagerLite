@@ -165,6 +165,15 @@ pub enum Event {
     Icon { path: Option<PathBuf>, px: u32, pixels: Option<SharedPixelBuffer<Rgba8Pixel>> },
 }
 
+pub(crate) fn extract_icon(path: Option<PathBuf>, px: u32) -> Event {
+    let bitmap = match &path {
+        Some(p) => tml_core::file_icon(p, px),
+        None => tml_core::default_icon(px),
+    };
+    let pixels = bitmap.map(|b| SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&b.rgba, b.width, b.height));
+    Event::Icon { path, px, pixels }
+}
+
 #[derive(Clone)]
 pub struct IconWorker {
     tx: Sender<Job>,
@@ -185,14 +194,7 @@ impl IconWorker {
                         }
                         Job::Extract(paths, px) => {
                             for path in paths {
-                                let bitmap = match &path {
-                                    Some(p) => tml_core::file_icon(p, px),
-                                    None => tml_core::default_icon(px),
-                                };
-                                let pixels = bitmap.map(|b| {
-                                    SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&b.rgba, b.width, b.height)
-                                });
-                                deliver(Event::Icon { path, px, pixels });
+                                deliver(extract_icon(path, px));
                             }
                         }
                     }

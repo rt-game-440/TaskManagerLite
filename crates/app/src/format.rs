@@ -19,6 +19,21 @@ pub fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1024.0 / 1024.0 / 1024.0)
 }
 
+pub fn gpu_megabytes(bytes: u64) -> String {
+    if bytes > 0 && bytes < (1 << 20) / 10 { "<0.1 MB".into() } else { megabytes(bytes) }
+}
+
+/// 小容量显卡及少量共享显存按 MB 显示，避免非零读数被舍入为 0.0 GB。
+pub fn gpu_memory_size(bytes: u64) -> String {
+    if bytes < 1 << 30 { gpu_megabytes(bytes) } else { gigabytes(bytes) }
+}
+
+pub fn memory_ratio(used: Option<f64>, total: u64) -> String {
+    let used = used.map(|v| gpu_memory_size(v as u64)).unwrap_or_else(|| "—".into());
+    if total > 0 { format!("{used} / {}", gpu_memory_size(total)) }
+    else { format!("{used} / —") }
+}
+
 pub fn rate(bytes_per_sec: f64) -> String {
     const K: f64 = 1024.0;
     match bytes_per_sec {
@@ -52,6 +67,15 @@ pub fn nice_scale(max: f64, floor: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_memory_units_keep_small_usage_visible() {
+        assert_eq!(memory_ratio(Some(0.0), 4 << 20), "0.0 MB / 4.0 MB");
+        assert_eq!(memory_ratio(Some((28 << 20) as f64), 4 << 30), "28.0 MB / 4.0 GB");
+        assert_eq!(memory_ratio(Some(4096.0), 0), "<0.1 MB / —");
+        assert_eq!(memory_ratio(None, 0), "— / —");
+        assert_eq!(gpu_megabytes(5 << 30), "5120.0 MB");
+    }
 
     #[test]
     fn formats_like_native_task_manager() {

@@ -6,6 +6,8 @@ use crate::highlight::{CHANGE_EXITED, ChangeTracker};
 use crate::history::History;
 use std::sync::mpsc::Receiver;
 
+mod gpu_memory;
+
 fn fixture() -> (AppWindow, Rc<Controller>, Receiver<Command>) {
     let ui = crate::toolbar_fit::headless_window();
     let (sampler, commands) = SamplerHandle::test_channel();
@@ -32,6 +34,7 @@ fn sample(usage: f32, processes: Option<Vec<Process>>) -> Sample {
         networks: vec![],
         disks: vec![],
         gpus: vec![],
+        gpu_memory: None,
         app_pids: None,
         app_windows: None,
         disk_source: Default::default(),
@@ -167,7 +170,7 @@ fn active_gpus_column_is_independent_and_restores_width_and_sort() {
 }
 
 /// 语言是进程全局状态。请求截图时仅在独立进程中运行指定用例，避免干扰并行的中文断言。
-fn hover_fixture(test: &str, output_var: &str) -> Option<(AppWindow, Rc<Controller>, Option<std::path::PathBuf>)> {
+fn screenshot_fixture(test: &str, output_var: &str) -> Option<(AppWindow, Rc<Controller>, Option<std::path::PathBuf>)> {
     let output = std::env::var_os(output_var).map(std::path::PathBuf::from);
     if output.is_some() && std::env::var_os("TML_HOVER_CHILD").is_none() {
         let (_, module) = module_path!().split_once("::").unwrap();
@@ -190,7 +193,7 @@ fn hover_fixture(test: &str, output_var: &str) -> Option<(AppWindow, Rc<Controll
 #[test]
 fn peak_hover_uses_historical_processes_and_device_ids() {
     use slint::platform::{WindowEvent, update_timers_and_animations};
-    let Some((ui, c, shots)) = hover_fixture("peak_hover_uses_historical_processes_and_device_ids", "TML_PEAK_SHOTS") else { return };
+    let Some((ui, c, shots)) = screenshot_fixture("peak_hover_uses_historical_processes_and_device_ids", "TML_PEAK_SHOTS") else { return };
     ui.set_page(crate::settings::PERFORMANCE_PAGE);
     let window = ui.window();
     window.set_size(slint::LogicalSize::new(1024.0, 680.0));
@@ -248,7 +251,7 @@ fn peak_hover_uses_historical_processes_and_device_ids() {
 #[test]
 fn active_gpus_long_cell_hover() {
     use slint::platform::{WindowEvent, update_timers_and_animations};
-    let Some((ui, c, shot)) = hover_fixture("active_gpus_long_cell_hover", "TML_GPU_TIP_SHOT") else { return };
+    let Some((ui, c, shot)) = screenshot_fixture("active_gpus_long_cell_hover", "TML_GPU_TIP_SHOT") else { return };
     let window = ui.window();
     window.set_size(slint::LogicalSize::new(1080.0, 520.0));
     let cols = ui.global::<Columns>();
