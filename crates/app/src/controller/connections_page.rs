@@ -3,6 +3,7 @@
 
 use crate::i18n::{tr, trf};
 use super::background::spawn_then;
+use super::list::{Sequence, next_descending, sync_rows};
 use super::*;
 use crate::texts;
 use crate::{ConnectionData, ConnectionRow};
@@ -24,9 +25,8 @@ pub(super) struct ConnectionsState {
     rows: Rc<VecModel<ConnectionRow>>,
     /// 后台枚举正在进行（周期刷新时跳过）。
     loading: Cell<bool>,
-    /// 每次后台枚举的序号；只应用不早于已应用结果的那次。
-    issued: Cell<u64>,
-    applied: Cell<u64>,
+    /// 后台枚举的序号。
+    seq: Sequence,
     /// 上次写进日志的连接数，变化时才记录。
     logged: Cell<Option<usize>>,
     /// 自动化验收：`--connections-action <动作>`，首次列出连接后执行。
@@ -68,7 +68,7 @@ impl Controller {
                 && let Some(ui) = c.ui.upgrade()
             {
                 let d = ui.global::<ConnectionData>();
-                d.set_descending(d.get_sort_key() == key && !d.get_descending());
+                d.set_descending(next_descending(d.get_sort_key(), d.get_descending(), key));
                 d.set_sort_key(key);
                 c.show_connections();
             }
@@ -126,8 +126,7 @@ impl Controller {
 
     /// 后台枚举连接表。
     fn connections_work(&self) {
-        let seq = self.connections.issued.get() + 1;
-        self.connections.issued.set(seq);
+        let seq = self.connections.seq.issue();
         self.connections.loading.set(true);
         let work = spawn_then(
             "connections",
@@ -149,13 +148,12 @@ impl Controller {
 
     fn connections_done(&self, seq: u64, result: Result<Vec<Connection>, ConnectionError>, elapsed: Duration) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if seq == self.connections.issued.get() {
+        if self.connections.seq.is_latest(seq) {
             self.connections.loading.set(false);
         }
-        if seq < self.connections.applied.get() {
+        if !self.connections.seq.accept(seq) {
             return;
         }
-        self.connections.applied.set(seq);
         ui.global::<ConnectionData>().set_has_source(result.as_ref().is_ok_and(|entries| !entries.is_empty()));
         let dump = std::env::var_os(DUMP_ENV);
         match result {
@@ -235,23 +233,10 @@ impl Controller {
         let selected = self
             .selected_connection()
             .and_then(|old| entries.iter().position(|e| e.conn.key() == old.conn.key()));
-        let rows = &self.connections.rows;
-        let old = rows.row_count();
         let state = self.state.borrow();
-        for (i, e) in entries.iter().enumerate() {
-            let row = connection_row(e, self.connection_icon(&state, e));
-            if i < old {
-                if rows.row_data(i).as_ref() != Some(&row) {
-                    rows.set_row_data(i, row);
-                }
-            } else {
-                rows.push(row);
-            }
-        }
+        let rows: Vec<_> = entries.iter().map(|e| connection_row(e, self.connection_icon(&state, e))).collect();
         drop(state);
-        for i in (entries.len()..old).rev() {
-            rows.remove(i);
-        }
+        sync_rows(&self.connections.rows, rows);
         *self.connections.entries.borrow_mut() = entries;
         data.set_selected(selected.map_or(-1, |i| i as i32));
     }

@@ -8,7 +8,7 @@ import { MiniWindow, OpacityChoice } from "mini-window.slint";
 import { ProcessDetailsWindow, ModuleRow, ThreadRow, HandleRow } from "process-details-window.slint";
 import { MemoryView } from "memory-detail.slint";
 import { StatItem } from "stats-panel.slint";
-import { SegmentedControl, ShieldIcon, TipBox } from "controls.slint";
+import { SearchBox, SegmentedControl, ShieldIcon, TipBox } from "controls.slint";
 import { Sidebar } from "sidebar.slint";
 import { SettingsPage, SettingsData } from "settings-page.slint";
 import { StartupPage, StartupData, StartupRow } from "startup-page.slint";
@@ -749,14 +749,14 @@ export component AppWindow inherits Window {
                                         preferred-width: root.search-page ? root.search-width : 0px;
                                         max-width: root.search-page ? root.search-width : 0px;
                                         height: root.toolbar-control-height;
-                                        search := LineEdit {
-                                            x: 0px;
-                                            y: 0px;
+                                        search := SearchBox {
                                             width: parent.width;
                                             height: parent.height;
                                             visible: root.page == Page.processes;
-                                            // 窄于舒适宽度时换成简短占位文字，避免文字被截断。
-                                            placeholder-text: self.width >= search-measure.preferred-width + 28px ? root.search-hint : root.search-hint-short;
+                                            page-number: 0;
+                                            hint: root.search-hint;
+                                            hint-short: root.search-hint-short;
+                                            hint-width: search-measure.preferred-width + 28px;
                                             text <=> root.filter;
                                             edited(text) => {
                                                 root.filter-edited(text);
@@ -764,66 +764,71 @@ export component AppWindow inherits Window {
                                             accepted => {
                                                 keys.focus();
                                             }
-                                            changed has-focus => {
-                                                root.ui-event("search-focus page=0 focused=" + (self.has-focus ? "1" : "0"));
+                                            report(event) => {
+                                                root.ui-event(event);
                                             }
                                         }
 
-                                        startup-search := LineEdit {
-                                            x: 0px;
-                                            y: 0px;
+                                        startup-search := SearchBox {
                                             width: parent.width;
                                             height: parent.height;
                                             visible: root.page == Page.startup;
-                                            placeholder-text: self.width >= search-measure.preferred-width + 28px ? root.search-hint
-                                                : self.width >= startup-measure.preferred-width + 28px ? startup-measure.text : root.search-hint-short;
+                                            page-number: 3;
+                                            hint: root.search-hint;
+                                            hint-short: root.search-hint-short;
+                                            hint-width: search-measure.preferred-width + 28px;
+                                            // 启动项多一档：放不下带快捷键的提示时先去掉快捷键。
+                                            placeholder-text: self.width >= self.hint-width ? self.hint
+                                                : self.width >= startup-measure.preferred-width + 28px ? startup-measure.text : self.hint-short;
                                             text <=> StartupData.filter;
-                                            edited(text) => {
+                                            edited => {
                                                 StartupData.filter-edited();
                                             }
                                             accepted => {
                                                 keys.focus();
                                             }
-                                            changed has-focus => {
-                                                root.ui-event("search-focus page=3 focused=" + (self.has-focus ? "1" : "0"));
+                                            report(event) => {
+                                                root.ui-event(event);
                                             }
                                         }
 
-                                        services-search := LineEdit {
-                                            x: 0px;
-                                            y: 0px;
+                                        services-search := SearchBox {
                                             width: parent.width;
                                             height: parent.height;
                                             visible: root.page == Page.services;
-                                            placeholder-text: self.width >= search-measure.preferred-width + 28px ? root.search-hint : root.search-hint-short;
+                                            page-number: 4;
+                                            hint: root.search-hint;
+                                            hint-short: root.search-hint-short;
+                                            hint-width: search-measure.preferred-width + 28px;
                                             text <=> ServiceData.filter;
-                                            edited(text) => {
+                                            edited => {
                                                 ServiceData.filter-edited();
                                             }
                                             accepted => {
                                                 keys.focus();
                                             }
-                                            changed has-focus => {
-                                                root.ui-event("search-focus page=4 focused=" + (self.has-focus ? "1" : "0"));
+                                            report(event) => {
+                                                root.ui-event(event);
                                             }
                                         }
 
-                                        connections-search := LineEdit {
-                                            x: 0px;
-                                            y: 0px;
+                                        connections-search := SearchBox {
                                             width: parent.width;
                                             height: parent.height;
                                             visible: root.page == Page.connections;
-                                            placeholder-text: self.width >= search-measure.preferred-width + 28px ? root.search-hint : root.search-hint-short;
+                                            page-number: 5;
+                                            hint: root.search-hint;
+                                            hint-short: root.search-hint-short;
+                                            hint-width: search-measure.preferred-width + 28px;
                                             text <=> ConnectionData.filter;
-                                            edited(text) => {
+                                            edited => {
                                                 ConnectionData.filter-edited();
                                             }
                                             accepted => {
                                                 keys.focus();
                                             }
-                                            changed has-focus => {
-                                                root.ui-event("search-focus page=5 focused=" + (self.has-focus ? "1" : "0"));
+                                            report(event) => {
+                                                root.ui-event(event);
                                             }
                                         }
                                     }

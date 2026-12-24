@@ -24,6 +24,7 @@ mod end_tree;
 mod export;
 mod graph_hover;
 mod gpu_memory;
+mod list;
 mod memory;
 mod mini;
 mod process_control;
@@ -60,10 +61,7 @@ use resources::{Edit, Instance, ResourceSet};
 const TRAY_RETRIES: u32 = 30;
 
 pub struct Controller {
-    /// 启动项页：当前显示（过滤并排序后）的启动项，与行模型一一对应。
-    startup_entries: RefCell<Vec<tml_core::startup::Entry>>,
-    /// 启动项页：最近一次枚举到的全部启动项与图标（未过滤）。
-    startup_all: RefCell<Vec<(tml_core::startup::Entry, Option<tml_core::IconBitmap>)>>,
+    startup: startup_page::StartupState,
     services: services_page::ServicesState,
     /// 连接页（#77）。
     connections: connections_page::ConnectionsState,
@@ -301,8 +299,7 @@ impl Controller {
             t.set_order(order);
         }
         let c = Rc::new(Self {
-            startup_entries: RefCell::new(Vec::new()),
-            startup_all: RefCell::new(Vec::new()),
+            startup: Default::default(),
             services: Default::default(),
             connections: Default::default(),
             export: Default::default(),

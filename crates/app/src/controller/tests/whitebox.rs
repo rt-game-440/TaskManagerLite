@@ -7,6 +7,7 @@ use crate::history::History;
 use std::sync::mpsc::Receiver;
 
 mod gpu_memory;
+mod startup;
 
 fn fixture() -> (AppWindow, Rc<Controller>, Receiver<Command>) {
     let ui = crate::toolbar_fit::headless_window();

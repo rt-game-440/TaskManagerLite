@@ -1,5 +1,6 @@
 use crate::i18n::{tr, trf};
 use super::background::spawn_then;
+use super::list::{Sequence, next_descending, sync_rows};
 use super::*;
 use crate::{ServiceData, ServiceRow};
 use std::sync::{Arc, Mutex};
@@ -20,9 +21,8 @@ pub(super) struct ServicesState {
     list: Arc<Mutex<ServiceList>>,
     /// 后台枚举正在进行（周期刷新时跳过）。
     loading: Cell<bool>,
-    /// 每次后台工作的序号；只应用不早于已应用结果的那次，避免慢的旧枚举覆盖操作后的新状态。
-    issued: Cell<u64>,
-    applied: Cell<u64>,
+    /// 后台工作的序号，避免慢的旧枚举覆盖操作后的新状态。
+    seq: Sequence,
     /// 上次写进日志的服务数，变化时才记录。
     logged: Cell<usize>,
     /// 自动化验收：`--service-action <动作>:<服务名>`，首次列出服务后执行。
@@ -43,7 +43,7 @@ impl Controller {
                 && let Some(ui) = c.ui.upgrade()
             {
                 let d = ui.global::<ServiceData>();
-                d.set_descending(d.get_sort_key() == key && !d.get_descending());
+                d.set_descending(next_descending(d.get_sort_key(), d.get_descending(), key));
                 d.set_sort_key(key);
                 c.show_services();
             }
@@ -175,8 +175,7 @@ impl Controller {
 
     /// 后台执行（可选的）操作并重新枚举；`reload` 时先清空配置缓存。
     fn services_work(&self, action: Option<(String, String, Action, bool)>, reload: bool) {
-        let seq = self.services.issued.get() + 1;
-        self.services.issued.set(seq);
+        let seq = self.services.seq.issue();
         self.services.loading.set(true);
         if reload && let Some(ui) = self.ui.upgrade() {
             ui.global::<ServiceData>().set_has_source(false);
@@ -234,7 +233,7 @@ impl Controller {
     ) {
         let Some(ui) = self.ui.upgrade() else { return };
         let data = ui.global::<ServiceData>();
-        if seq == self.services.issued.get() {
+        if self.services.seq.is_latest(seq) {
             self.services.loading.set(false);
         }
         if let Some((note, log)) = &note {
@@ -242,10 +241,9 @@ impl Controller {
             data.set_note(note.as_str().into());
             self.log.borrow_mut().line(log.as_str());
         }
-        if seq < self.services.applied.get() {
+        if !self.services.seq.accept(seq) {
             return;
         }
-        self.services.applied.set(seq);
         data.set_has_source(result.as_ref().is_ok_and(|entries| !entries.is_empty()));
         match result {
             Ok(entries) => {
@@ -286,21 +284,7 @@ impl Controller {
         let selected = self
             .selected_service()
             .and_then(|old| entries.iter().position(|e| e.name == old.name));
-        let rows = &self.services.rows;
-        let old = rows.row_count();
-        for (i, e) in entries.iter().enumerate() {
-            let row = service_row(e);
-            if i < old {
-                if rows.row_data(i).as_ref() != Some(&row) {
-                    rows.set_row_data(i, row);
-                }
-            } else {
-                rows.push(row);
-            }
-        }
-        for i in (entries.len()..old).rev() {
-            rows.remove(i);
-        }
+        sync_rows(&self.services.rows, entries.iter().map(service_row));
         *self.services.entries.borrow_mut() = entries;
         data.set_selected(selected.map_or(-1, |i| i as i32));
     }

@@ -1,22 +1,39 @@
 use crate::i18n::{tr, trf};
 use super::background::spawn_then;
+use super::list::{next_descending, sync_rows};
 use super::*;
 use crate::texts;
 use crate::{StartupData, StartupRow};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use tml_core::startup::Entry;
+
+/// 启动项页的界面线程状态。排序、搜索与选中只用这里的缓存，不重新扫描；
+/// 进入页面、F5 和启用 / 禁用之后才重新扫描。
+#[derive(Default)]
+pub(super) struct StartupState {
+    /// 最近一次扫描到的全部启动项与图标（未过滤、未排序）。
+    all: RefCell<Vec<(Entry, Image)>>,
+    /// 当前显示（过滤并排序后）的启动项，与行模型一一对应。
+    entries: RefCell<Vec<Entry>>,
+    /// 原地更新的行模型，刷新时列表不回到顶部。
+    rows: Rc<VecModel<StartupRow>>,
+    /// 按（目标路径，像素边长）缓存的图标：同一图标跨扫描是同一个 `Image`，行比较才不会每次都算变化。
+    icons: RefCell<HashMap<(Option<PathBuf>, u32), Image>>,
+}
 
 impl Controller {
     pub(super) fn bind_startup(self: &Rc<Self>, ui: &AppWindow) {
+        ui.global::<StartupData>().set_rows(ModelRc::from(self.startup.rows.clone()));
         let weak = Rc::downgrade(self);
         ui.global::<StartupData>().on_sort(move |key| {
             if let Some(c) = weak.upgrade() {
                 if let Some(ui) = c.ui.upgrade() {
                     let d = ui.global::<StartupData>();
-                    d.set_descending(d.get_sort_key() == key && !d.get_descending());
+                    d.set_descending(next_descending(d.get_sort_key(), d.get_descending(), key));
                     d.set_sort_key(key);
-                    c.startup_work(false);
+                    c.show_startup(None);
                 }
             }
         });
@@ -41,8 +58,8 @@ impl Controller {
                     c.log.borrow_mut().search(
                         "启动项页",
                         ui.global::<StartupData>().get_filter().is_empty(),
-                        c.startup_entries.borrow().len(),
-                        Some(c.startup_all.borrow().len()),
+                        c.startup.entries.borrow().len(),
+                        Some(c.startup.all.borrow().len()),
                     );
                 }
             }
@@ -61,7 +78,7 @@ impl Controller {
         }
         let entry = usize::try_from(data.get_selected())
             .ok()
-            .and_then(|i| self.startup_entries.borrow().get(i).cloned());
+            .and_then(|i| self.startup.entries.borrow().get(i).cloned());
         if toggle && entry.is_none() {
             return;
         }
@@ -88,60 +105,71 @@ impl Controller {
                     .join(tr("；"));
                 (entries, icons, note)
             },
-            |c, (entries, icons, note)| {
-                let Some(ui) = c.ui.upgrade() else { return };
-                ui.global::<StartupData>().set_has_source(!entries.is_empty());
-                *c.startup_all.borrow_mut() = entries.into_iter().zip(icons).collect();
-                c.show_startup(Some(note));
-                ui.global::<StartupData>().set_busy(false);
-            },
+            move |c, (entries, icons, note)| c.startup_done(entries, icons, px, note),
         );
         if let Err(e) = work {
             data.set_busy(false);
             data.set_note(trf("无法创建后台线程：{0}", &[&e]).into());
         }
     }
-}
 
-impl Controller {
-    /// 按当前排序与搜索文字显示最近一次枚举的结果，并按来源和名称保留选中项；`note` 为 `Some` 时同时更新底栏说明。
+    /// 应用一次扫描结果。
+    pub(super) fn startup_done(&self, entries: Vec<Entry>, bitmaps: Vec<Option<tml_core::IconBitmap>>, px: u32, note: String) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        ui.global::<StartupData>().set_has_source(!entries.is_empty());
+        let mut cache = self.startup.icons.borrow_mut();
+        let all = entries
+            .into_iter()
+            .zip(bitmaps)
+            .map(|(e, bitmap)| {
+                let image = bitmap.map_or_else(
+                    || self.blank_icon.clone(),
+                    |b| {
+                        cache
+                            .entry((e.target.clone(), px))
+                            .or_insert_with(|| Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&b.rgba, b.width, b.height)))
+                            .clone()
+                    },
+                );
+                (e, image)
+            })
+            .collect();
+        drop(cache);
+        *self.startup.all.borrow_mut() = all;
+        self.show_startup(Some(note));
+        ui.global::<StartupData>().set_busy(false);
+    }
+
+    /// 按当前排序与搜索文字显示最近一次扫描的结果，并按来源和名称保留选中项；`note` 为 `Some` 时同时更新底栏说明。
     fn show_startup(&self, note: Option<String>) {
         let Some(ui) = self.ui.upgrade() else { return };
         let data = ui.global::<StartupData>();
         let needle = data.get_filter().trim().to_lowercase();
         let mut shown: Vec<_> = self
-            .startup_all
+            .startup
+            .all
             .borrow()
             .iter()
             .filter(|(e, _)| e.matches(&needle))
             .cloned()
             .collect();
         shown.sort_by(|(a, _), (b, _)| compare(a, b, data.get_sort_key(), data.get_descending()));
-        let (entries, icons): (Vec<_>, Vec<_>) = shown.into_iter().unzip();
         let current = usize::try_from(data.get_selected())
             .ok()
-            .and_then(|i| self.startup_entries.borrow().get(i).cloned());
+            .and_then(|i| self.startup.entries.borrow().get(i).cloned());
         let selected = current.and_then(|old| {
-            entries.iter().position(|e| e.source == old.source && e.name == old.name)
+            shown.iter().position(|(e, _)| e.source == old.source && e.name == old.name)
         });
-        let rows = entries
-            .iter()
-            .zip(icons)
-            .map(|(e, icon)| StartupRow {
-                icon: icon.map_or_else(
-                    || self.blank_icon.clone(),
-                    |b| Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&b.rgba, b.width, b.height)),
-                ),
-                name: e.name.as_str().into(),
-                publisher: e.publisher.as_str().into(),
-                source: texts::startup_source(e.source).into(),
-                command: e.command.as_str().into(),
-                enabled: e.enabled,
-                admin: e.needs_admin(),
-            })
-            .collect::<Vec<_>>();
-        *self.startup_entries.borrow_mut() = entries;
-        data.set_rows(ModelRc::new(VecModel::from(rows)));
+        sync_rows(&self.startup.rows, shown.iter().map(|(e, icon)| StartupRow {
+            icon: icon.clone(),
+            name: e.name.as_str().into(),
+            publisher: e.publisher.as_str().into(),
+            source: texts::startup_source(e.source).into(),
+            command: e.command.as_str().into(),
+            enabled: e.enabled,
+            admin: e.needs_admin(),
+        }));
+        *self.startup.entries.borrow_mut() = shown.into_iter().map(|(e, _)| e).collect();
         data.set_selected(selected.map_or(-1, |i| i as i32));
         if let Some(note) = note {
             data.set_note(note.into());
@@ -149,7 +177,7 @@ impl Controller {
     }
 }
 
-/// 启动项的图标，按路径和尺寸缓存：每次点击列表都会重新枚举，不必反复读文件资源。
+/// 启动项的图标位图，按路径和尺寸缓存：重新扫描时不必反复读文件资源。
 /// 路径解析不出或文件不存在时用通用程序图标。
 fn icon(target: Option<&std::path::Path>, px: u32) -> Option<tml_core::IconBitmap> {
     static CACHE: Mutex<Option<HashMap<(PathBuf, u32), Option<tml_core::IconBitmap>>>> =
