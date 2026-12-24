@@ -41,6 +41,20 @@ pub(super) struct DetailsState {
     handles: RefCell<HandlesState>,
 }
 
+impl DetailsState {
+    /// 详情窗口开着、没有显示错误，且停在第 `tab` 个页签：该页签的表格在屏幕上。
+    pub(super) fn shows_tab(&self, tab: i32) -> bool {
+        self.target.get().is_some()
+            && self.window.borrow().as_ref().is_some_and(|w| w.get_error().is_empty() && w.get_tab() == tab)
+    }
+
+    /// 测试用：视作已为某个进程打开详情窗口。
+    #[cfg(test)]
+    pub(super) fn open_for_test(&self) {
+        self.target.set(Some(ProcessKey { pid: 4, create_time: 1 }));
+    }
+}
+
 /// “句柄”页签的状态：只在页签打开期间有内容，离开页签即清空并通知名称工作线程停止。
 #[derive(Default)]
 struct HandlesState {

@@ -15,7 +15,8 @@ fn level<T: PartialOrd>(value: T, bounds: [T; 4]) -> i32 {
 
 /// 单个进程的 CPU / GPU 占用百分比。
 pub fn percent(v: f32) -> i32 {
-    level(v, [1.0, 10.0, 25.0, 50.0])
+    // 与单元格文字一样保留一位小数后再分档，显示“10.0%”就按 10% 算。
+    level((f64::from(v) * 10.0).round_ties_even() / 10.0, [1.0, 10.0, 25.0, 50.0])
 }
 
 /// 内存类字节数。
@@ -36,7 +37,8 @@ pub fn network(rate: f64) -> i32 {
 
 /// 表头的整机占用百分比。
 pub fn total(v: Option<f64>) -> i32 {
-    v.map_or(NONE, |v| level(v, [30.0, 50.0, 70.0, 90.0]))
+    // 按表头显示的整数分档（与 `header_totals::text` 的取整一致），数字和颜色不打架。
+    v.map_or(NONE, |v| level(v.round_ties_even(), [30.0, 50.0, 70.0, 90.0]))
 }
 
 /// “详细信息”列的档位，取值口径与 `details::cell` 一致。
@@ -69,5 +71,7 @@ mod tests {
     fn header_totals_have_their_own_bounds() {
         assert_eq!([0.0, 30.0, 50.0, 70.0, 90.0].map(|v| total(Some(v))), [0, 1, 2, 3, 4]);
         assert_eq!(total(None), NONE);
+        // 显示“30%”“90%”时就用对应档位的颜色。
+        assert_eq!([29.4, 29.6, 89.6].map(|v| total(Some(v))), [0, 1, 4]);
     }
 }

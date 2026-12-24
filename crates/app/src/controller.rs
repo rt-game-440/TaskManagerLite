@@ -113,11 +113,11 @@ pub struct Controller {
     /// 静态信息（用户名、路径等）的后台读取线程，第一次显示这类列时才创建。
     info_worker: OnceCell<InfoWorker>,
     sig_worker: OnceCell<crate::details::SigWorker>,
-    /// 显示中的详细信息列（表头）与列选择菜单的选项；原地更新，见 `columns::assign`。
     /// 全部列表的列宽。界面在求值布局时读取，写入时不得同时读界面属性。
     tables: RefCell<Tables>,
     /// 拖动换列的动画。
     motion: columns::MotionState,
+    /// 显示中的详细信息列（表头）与列选择菜单的选项；原地更新，见 `columns::assign`。
     detail_headers: Rc<VecModel<DetailHeader>>,
     detail_choices: Rc<VecModel<DetailChoice>>,
     /// 当前取图标用的物理像素边长（随显示缩放变化）。

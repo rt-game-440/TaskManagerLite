@@ -231,10 +231,8 @@ impl Controller {
         });
         let c = Rc::downgrade(self);
         g.on_cancel_drag(move || {
-            if let Some(c) = c.upgrade()
-                && let Some((name, _)) = c.motion.dragging()
-            {
-                c.move_columns(&TableLayout { name, ..Default::default() }, |m, t, _, _| m.cancel(t));
+            if let Some(c) = c.upgrade() {
+                c.cancel_drag();
             }
         });
         // 接上回调之前求值过的布局需要重算。
@@ -283,6 +281,41 @@ impl Controller {
         self.run_motion();
     }
 
+    /// 取消当前拖动，恢复拖动前的列顺序。
+    fn cancel_drag(&self) {
+        let Some((name, _)) = self.motion.dragging() else { return };
+        let changed = {
+            let mut tables = self.tables.borrow_mut();
+            tables.get_mut(&name).is_some_and(|t| self.motion.with(&name, |m| m.cancel(t)))
+        };
+        if changed {
+            self.refresh_tables();
+        }
+        self.publish_drag();
+    }
+
+    /// 这张表是否还在屏幕上。拖动中表格被移除（详情窗口的进程退出、弹层或窗口关闭、切页）时，
+    /// 表头收不到松手事件，要靠这个判断来收尾，否则按键会一直被拖动状态拦住。
+    fn table_shown(&self, name: &str) -> bool {
+        let Some(ui) = self.ui.upgrade() else { return false };
+        let page = ui.get_page();
+        match name {
+            tables::PROCESS => page == 0,
+            "startup" => page == 3,
+            "services" => page == super::SERVICES_PAGE,
+            "connections" => page == 5,
+            "gpu_memory" => ui.global::<crate::GpuMemoryData>().get_open(),
+            _ => {
+                let tab = match name {
+                    tables::MODULES => 0,
+                    "threads" => 1,
+                    _ => 2,
+                };
+                self.details.shows_tab(tab)
+            }
+        }
+    }
+
     /// 告诉界面哪张表正在拖动、指针在哪：表头据此自动横向滚动，Esc 据此取消。
     fn publish_drag(&self) {
         let (name, pointer) = self.motion.dragging().unwrap_or_default();
@@ -315,6 +348,11 @@ impl Controller {
 
     /// 推进全部换列动画；都静止后停下定时器。
     pub(super) fn step_motion(&self, dt: f32, animate: bool) {
+        if let Some((name, _)) = self.motion.dragging()
+            && !self.table_shown(&name)
+        {
+            self.cancel_drag();
+        }
         let mut moving = false;
         for (_, m) in self.motion.all.borrow_mut().iter_mut() {
             moving |= m.step(dt, animate);

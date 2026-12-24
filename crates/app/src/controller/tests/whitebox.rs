@@ -780,6 +780,37 @@ fn lifted_column_hides_the_columns_beneath() {
     }
 }
 
+#[test]
+fn drag_ends_when_its_table_disappears() {
+    use crate::ProcessDetailsWindow;
+    let (ui, c, _commands) = fixture();
+    let w = ProcessDetailsWindow::new().unwrap();
+    c.bind_tables(&w.global::<crate::Tables>());
+    *c.details.window.borrow_mut() = Some(w);
+    c.details.open_for_test();
+    let window = || c.details.window.borrow();
+    let dragging = || window().as_ref().unwrap().global::<crate::Tables>().get_dragging();
+    let order = || c.tables.borrow().get("modules").unwrap().order.clone();
+    let first = order();
+    {
+        let w = window();
+        let tables = w.as_ref().unwrap().global::<crate::Tables>();
+        let layout = tables.invoke_layout("modules".into(), 900.0, -1, 0);
+        let lefts = |i| layout.lefts.row_data(i).unwrap();
+        tables.invoke_drag(layout.clone(), 2, lefts(2) + 10.0);
+        tables.invoke_drag(layout.clone(), 2, lefts(1) + 10.0);
+    }
+    assert_ne!(order(), first);
+    c.step_motion(0.008, true);
+    assert_eq!(dragging(), "modules", "表格还在时拖动保持");
+    // 目标进程退出：详情窗口改为显示错误，表格被移除。
+    window().as_ref().unwrap().set_error("进程已退出".into());
+    c.step_motion(0.008, true);
+    assert_eq!(dragging(), "");
+    assert_eq!(order(), first);
+    assert_eq!(ui.global::<crate::Tables>().get_dragging(), "");
+}
+
 /// 换列动画的逐帧图，供目视检查：`TML_FRAMES=<目录> cargo test -p tml-app column_drag_frames -- --ignored`。
 /// 每帧推进 16 毫秒：抓起内存列左拖换位、松手，落定途中抓起磁盘列右拖，再按 Esc 滑回。
 #[test]

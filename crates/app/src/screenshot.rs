@@ -616,7 +616,6 @@ pub(crate) fn click(ui: &AppWindow, x: f32, y: f32) {
     });
 }
 
-/// 侧边栏宽度：窗口宽度达 900 且没有折叠时 160，否则只有图标的 48。
 /// 主窗口里一张表当前的列布局。
 pub(crate) fn table_layout(ui: &AppWindow, name: &str) -> TableLayout {
     let page = ui.window().size().to_logical(ui.window().scale_factor()).width - ui.get_sidebar_width();
@@ -630,6 +629,7 @@ pub(crate) fn drag_column(ui: &AppWindow, name: &str, i: usize, dx: f32) {
     drag(ui, sidebar_w(ui) + edge - 4.0, dx);
 }
 
+/// 侧边栏宽度：窗口宽度达 900 且没有折叠时 160，否则只有图标的 48。
 fn sidebar_w(ui: &AppWindow) -> f32 {
     ui.get_sidebar_width()
 }

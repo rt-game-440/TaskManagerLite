@@ -68,7 +68,8 @@ public static class Drag {
 }
 '@
 [void][Drag]::SetProcessDPIAware(); [void][Drag]::timeBeginPeriod(1)
-if (Test-Path $Out) { Get-ChildItem $Out -Filter '*.png' | Remove-Item }
+# 只清掉本脚本以前生成的逐帧图，输出目录里的其他图片不动。
+if (Test-Path $Out) { Get-ChildItem $Out -Filter '*.png' | Where-Object Name -match '^(drag|land|scroll)-\d{3}-\d{4}ms\.png$' | Remove-Item }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $root = Join-Path ([IO.Path]::GetTempPath()) "tml-column-drag-$(Get-Random)"
 New-Item -ItemType Directory -Force $root | Out-Null

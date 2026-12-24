@@ -24,6 +24,7 @@ export component ProcessDetailsWindow inherits Window {
     background: Theme.surface;
 
     private property <int> hovered: -1;
+    private property <length> hover-x;
     private property <length> hover-y;
     private property <bool> show-tip;
     out property <string> module-tip: root.tab == 0 && root.error == "" && root.show-tip
@@ -249,6 +250,7 @@ export component ProcessDetailsWindow inherits Window {
                                     changed has-hover => {
                                         if self.has-hover {
                                             root.hovered = i;
+                                            root.hover-x = self.absolute-position.x;
                                             root.hover-y = self.absolute-position.y;
                                         } else if root.hovered == i { root.hovered = -1; }
                                     }
@@ -265,7 +267,8 @@ export component ProcessDetailsWindow inherits Window {
         }
     }
     if root.module-tip != "": Rectangle {
-        x: min(8px + root.modules-table.lefts[1], root.width - self.width - 8px);
+        // 跟着路径单元格在屏幕上的实际位置，列表横向滚动后也不错位。
+        x: max(8px, min(root.hover-x + 8px, root.width - self.width - 8px));
         y: root.hover-y + Theme.row-height + self.height + 8px <= root.height
             ? root.hover-y + Theme.row-height + 4px : max(4px, root.hover-y - self.height - 4px);
         width: min(root.width - 32px, path-measure.preferred-width + 24px);
