@@ -22,43 +22,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/wait.ps1"
+. "$PSScriptRoot/lib/app.ps1"
+. "$PSScriptRoot/lib/log.ps1"
+. "$PSScriptRoot/lib/interactive.ps1"
 . "$PSScriptRoot/clipboard.ps1"
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class Win {
-    [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr extra; }
-    [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
-    [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
-    [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public InputUnion u; }
-    [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] inputs, int size);
-    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
-    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    public static void Chord(params ushort[] vks) {
-        foreach (var vk in vks) Send(vk, false);
-        System.Threading.Thread.Sleep(30);
-        for (int i = vks.Length - 1; i >= 0; i--) Send(vks[i], true);
-    }
-    static void Send(ushort vk, bool up) {
-        var inp = new INPUT[1];
-        inp[0].type = 1;
-        inp[0].u.ki.vk = vk;
-        inp[0].u.ki.scan = (ushort)MapVirtualKey(vk, 0);
-        inp[0].u.ki.flags = up ? 2u : 0u;
-        SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
-        System.Threading.Thread.Sleep(15);
-    }
-    public static bool Foreground(IntPtr h) {
-        keybd_event(0x12, 0, 0, UIntPtr.Zero);
-        keybd_event(0x12, 0, 2, UIntPtr.Zero);
-        ShowWindow(h, 9);
-        return SetForegroundWindow(h);
-    }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -67,15 +40,10 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
     public static void Click(int x, int y, bool right) {
         SetCursorPos(x, y); System.Threading.Thread.Sleep(100);
         mouse_event(right ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); mouse_event(right ? 16u : 4u, 0, 0, 0, UIntPtr.Zero);
     }
-    public static string ForegroundClass() { var sb = new System.Text.StringBuilder(256); GetClassName(GetForegroundWindow(), sb, 256); return sb.ToString(); }
-    public static string ForegroundTitle() { var sb = new System.Text.StringBuilder(256); GetWindowText(GetForegroundWindow(), sb, 256); return sb.ToString(); }
-    public static uint ForegroundPid() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
 }
 '@
 
@@ -84,15 +52,7 @@ $exePath = (Resolve-Path $Exe).Path
 $savedClip = Save-TestClipboard
 $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-export-test-$(Get-Random)"
 New-Item -ItemType Directory -Force $root | Out-Null
-$failures = New-Object System.Collections.Generic.List[string]
-function Check($ok, $msg) {
-    if ($ok) { "  通过：$msg" } else { "  失败：$msg"; $script:failures.Add($msg) }
-}
-function WaitUntil([scriptblock]$cond, $sec) {
-    $end = (Get-Date).AddSeconds($sec)
-    while ((Get-Date) -lt $end) { if (& $cond) { return $true }; Start-Sleep -Milliseconds 100 }
-    [bool](& $cond)
-}
+. "$PSScriptRoot/lib/check-list.ps1"
 
 # 写一份隔离的设置目录；返回 @{Settings; Logs}。
 function New-Env($name, $settingsJson) {
@@ -104,10 +64,7 @@ function New-Env($name, $settingsJson) {
     if ($settingsJson) { Set-Content -Path (Join-Path $s 'settings.json') -Value $settingsJson -Encoding utf8 }
     @{ Settings = $s; Logs = $l; Dir = $dir }
 }
-function Log-Text($e) {
-    $f = Get-ChildItem $e.Logs -Filter *.log -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($f) { Get-Content $f.FullName -Raw -Encoding utf8 } else { '' }
-}
+function Log-Text($e) { Read-FirstLog $e.Logs }
 # 以导出钩子运行应用，等它自己退出；返回日志文本。
 function Run-Export($e, $spec) {
     $env:TML_SETTINGS_DIR = $e.Settings
@@ -144,12 +101,7 @@ function Preorder-Ok($depths) {
 # 启动带窗口的实例（--allow-multiple），等主窗口出现；结果放在 $script:app / $script:main。
 function Start-UiApp {
     $script:app = Start-Process $exePath -ArgumentList '--allow-multiple' -PassThru
-    $script:main = [IntPtr]::Zero
-    for ($i = 0; $i -lt 100 -and $script:main -eq [IntPtr]::Zero; $i++) {
-        Start-Sleep -Milliseconds 100; $script:app.Refresh()
-        if ($script:app.HasExited) { throw "实例提前退出，退出码 $($script:app.ExitCode)" }
-        if ($script:app.MainWindowHandle -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($script:app.MainWindowHandle)) { $script:main = $script:app.MainWindowHandle }
-    }
+    $script:main = Wait-MainWindow $script:app 100 '实例' { param($h) [Win]::IsWindowVisible($h) }
     if ($script:main -eq [IntPtr]::Zero) { throw '等不到主窗口' }
 }
 
@@ -353,14 +305,7 @@ try {
         $env:TML_SETTINGS_DIR = $kEnv.Settings; $env:TML_LOG_DIR = $kEnv.Logs
         $env:TML_INSTANCE_ID = "exportcsv$(Get-Random)"
         Start-UiApp
-        function Focus-App {
-            for ($i = 0; $i -lt 10; $i++) {
-                [void][Win]::Foreground($script:main); Start-Sleep -Milliseconds 150
-                if ([Win]::ForegroundPid() -eq [uint32]$script:app.Id) { return }
-            }
-            throw '无法把应用窗口带到前台（需要交互式桌面，且运行期间不要切换窗口）'
-        }
-        function Key([uint16[]]$vks) { Focus-App; [Win]::Chord($vks) }
+        function Key([uint16[]]$vks) { Focus-App; [TmlInput]::Chord($vks) }
         $kLog = { $f = Get-ChildItem $kEnv.Logs -Filter *.log | Select-Object -First 1; Get-Content $f.FullName -Raw -Encoding utf8 }
         Check (WaitUntil { (& $kLog) -match '首个快照帧' } 10) '应用已出首个快照'
         # 平铺按 PID 升序，空闲进程不在列表中，向下一格选中第一行（System，PID 4）。
@@ -403,13 +348,13 @@ try {
         function Open-ExportFromHeader {
             Click-At ($sidebar + 60) 73 $true
             Start-Sleep -Milliseconds 600
-            [Win]::Chord([uint16]0x26); Start-Sleep -Milliseconds 250   # 不能再 Focus-App：重新前置会关掉弹出的菜单
-            [Win]::Chord([uint16]0x0D)
+            [TmlInput]::Chord([uint16]0x26); Start-Sleep -Milliseconds 250   # 不能再 Focus-App：重新前置会关掉弹出的菜单
+            [TmlInput]::Chord([uint16]0x0D)
         }
         # 敏感列提示里的“继续导出”：对话框在窗口中央，按钮在中心偏右下（147, 52）逻辑像素。
         function Click-Continue { Click-At ($lw / 2 + 147) ($lh / 2 + 52) $false }
         function Wait-SaveDialog {
-            $ok = WaitUntil { [Win]::ForegroundClass() -eq '#32770' -and [Win]::ForegroundTitle() -like '*CSV*' } 8
+            $ok = WaitUntil { [TmlInput]::ForegroundClass() -eq '#32770' -and [TmlInput]::ForegroundTitle() -like '*CSV*' } 8
             Start-Sleep -Milliseconds 700   # 对话框刚出现时还在初始化，太早的按键会被丢掉
             $ok
         }
@@ -426,7 +371,7 @@ try {
         Click-Continue
         Check (Wait-SaveDialog) '点“继续导出”后弹出系统保存对话框（标题含 CSV）'
         Check ((& $count '敏感列已确认') -eq 1) '日志记录敏感列已确认'
-        [Win]::Chord([uint16]0x1B)   # Esc 取消保存
+        [TmlInput]::Chord([uint16]0x1B)   # Esc 取消保存
         Check (WaitUntil { (& $count '已取消') -ge 1 } 5) '取消保存：日志记为已取消'
         Check ($app.HasExited -eq $false -and (& $count '失败') -eq 0) '取消保存不报错、不崩溃'
 
@@ -436,8 +381,8 @@ try {
         Click-Continue
         Check (Wait-SaveDialog) '再次弹出保存对话框'
         Set-Clipboard -Value $saved
-        [Win]::Chord([uint16]0x11, [uint16]0x56); Start-Sleep -Milliseconds 400   # Ctrl+V 粘贴完整路径
-        [Win]::Chord([uint16]0x0D)
+        [TmlInput]::Chord([uint16]0x11, [uint16]0x56); Start-Sleep -Milliseconds 400   # Ctrl+V 粘贴完整路径
+        [TmlInput]::Chord([uint16]0x0D)
         Check (WaitUntil { Test-Path $saved } 8) '回车后写出了文件（路径含中文、空格、逗号）'
         Check (WaitUntil { (& $count '成功 行=\d+ 列=6') -ge 1 } 5) '日志记录成功、行数与 6 列（名称、PID、CPU、内存、磁盘、命令行）'
         if (Test-Path $saved) {
@@ -457,8 +402,8 @@ try {
         if (-not $opened) { throw "未收到性能快照保存对话框，打开请求次数 $(& $count '导出 性能快照 打开保存对话框')" }
         $savedPerf = Join-Path $uEnv.Dir 'ui 性能快照.csv'
         Set-Clipboard -Value $savedPerf
-        [Win]::Chord([uint16]0x11, [uint16]0x56); Start-Sleep -Milliseconds 400
-        [Win]::Chord([uint16]0x0D)
+        [TmlInput]::Chord([uint16]0x11, [uint16]0x56); Start-Sleep -Milliseconds 400
+        [TmlInput]::Chord([uint16]0x0D)
         Check (WaitUntil { Test-Path $savedPerf } 8) '写出了性能快照文件'
         if (Test-Path $savedPerf) {
             $rows = @(Import-Csv -Path $savedPerf -Encoding UTF8)

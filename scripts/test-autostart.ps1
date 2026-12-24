@@ -6,6 +6,9 @@
 param([string]$Exe = "$PSScriptRoot/../target/release/TaskManagerLite.exe")
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/wait.ps1"
+. "$PSScriptRoot/lib/app.ps1"
+. "$PSScriptRoot/lib/log.ps1"
 Add-Type @'
 using System;
 using System.Collections.Generic;
@@ -46,32 +49,19 @@ $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-autostart-test-$(Get-Ra
 New-Item -ItemType Directory -Force $root | Out-Null
 $WM_APP_CALLBACK = 0x8001; $WM_LBUTTONUP = 0x0202; $WM_COMMAND = 0x0111; $WM_CLOSE = 0x0010
 $CMD_EXIT = 1002
-$failures = New-Object System.Collections.Generic.List[string]
+. "$PSScriptRoot/lib/check-list.ps1"
 $started = New-Object System.Collections.Generic.List[object]
-function Check($ok, $msg) {
-    if ($ok) { "  通过：$msg" } else { "  失败：$msg"; $script:failures.Add($msg) }
-}
-function WaitUntil([scriptblock]$cond, $sec) {
-    $end = (Get-Date).AddSeconds($sec)
-    while ((Get-Date) -lt $end) { if (& $cond) { return $true }; Start-Sleep -Milliseconds 100 }
-    [bool](& $cond)
-}
 
 # 以 --autostart 启动一个隔离的实例。返回 @{ Process; Settings; LogDir }。
 function Start-Auto($json) {
     $id = "auto$(Get-Random)"
-    $settingsDir = Join-Path $root "settings-$id"; $logDir = Join-Path $root "logs-$id"
-    New-Item -ItemType Directory -Force $settingsDir, $logDir | Out-Null
-    Set-Content -Path (Join-Path $settingsDir 'settings.json') -Value $json -Encoding utf8
-    $env:TML_INSTANCE_ID = $id; $env:TML_SETTINGS_DIR = $settingsDir; $env:TML_LOG_DIR = $logDir
+    $envDirs = New-AppEnv $root $id $json
+    $env:TML_INSTANCE_ID = $id
     $p = Start-Process -FilePath $exePath -ArgumentList '--autostart' -PassThru
     $script:started.Add($p)
-    @{ Process = $p; Settings = (Join-Path $settingsDir 'settings.json'); LogDir = $logDir }
+    @{ Process = $p; Settings = (Join-Path $envDirs.SettingsDir 'settings.json'); LogDir = $envDirs.LogDir }
 }
-function Log-Text($app) {
-    $f = Get-ChildItem $app.LogDir -Filter *.log | Select-Object -First 1
-    if ($f) { Get-Content $f.FullName -Raw -Encoding utf8 } else { '' }
-}
+function Log-Text($app) { Read-FirstLog $app.LogDir }
 function Tray-Of($app) {
     $t = [Win]::Windows([uint32]$app.Process.Id, 'TaskManagerLiteTray', $false)
     if ($t.Count -gt 0) { $t[0] } else { [IntPtr]::Zero }

@@ -15,11 +15,7 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 if ($admin) { Write-Host '当前终端已提权：本脚本只在普通权限下运行'; exit 2 }
 
 $exePath = (Resolve-Path $Exe).Path
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 
 # 启动一个实例执行动作，等日志出现 $pattern 后结束它，返回日志全文。
 function Run-Action($action, $pattern, [int]$seconds = 30) {

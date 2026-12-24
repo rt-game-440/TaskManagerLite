@@ -12,11 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $exePath = (Resolve-Path $Exe).Path
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 
 $cargo = Get-Content "$PSScriptRoot/../Cargo.toml" -Raw
 $current = [regex]::Match($cargo, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value

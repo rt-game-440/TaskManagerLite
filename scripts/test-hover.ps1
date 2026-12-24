@@ -14,6 +14,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/app.ps1"
+. "$PSScriptRoot/lib/log.ps1"
 $exePath = (Resolve-Path $Exe).Path
 Add-Type -TypeDefinition @'
 using System;
@@ -27,34 +29,19 @@ public static class HoverWin {
 
 $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-hover-$(Get-Random)"
 New-Item -ItemType Directory -Force $root | Out-Null
-$failures = New-Object System.Collections.Generic.List[string]
+. "$PSScriptRoot/lib/check-list.ps1"
 $procs = New-Object System.Collections.Generic.List[object]
-function Check($ok, $msg) {
-    if ($ok) { "  通过：$msg" } else { "  失败：$msg"; $script:failures.Add($msg) }
-}
 function Num($line, $key) { if ($line -match "$key=(-?\d+(\.\d+)?)") { [double]$Matches[1] } else { [double]::NaN } }
-function Word($line, $key) { if ($line -match "$key=(\S+)") { $Matches[1] } else { '' } }
 
 function Start-App($name, $json, $extraArgs = @(), [switch]$Offscreen) {
-    $settingsDir = Join-Path $root "settings-$name"
-    $logDir = Join-Path $root "logs-$name"
-    New-Item -ItemType Directory -Force $settingsDir, $logDir | Out-Null
-    Set-Content -Path (Join-Path $settingsDir 'settings.json') -Value $json -Encoding utf8
-    $env:TML_SETTINGS_DIR = $settingsDir
-    $env:TML_LOG_DIR = $logDir
+    $logDir = (New-AppEnv $root $name $json).LogDir
     $argsList = @('--allow-multiple', '--lang', 'zh') + $extraArgs
     # 复用导出钩子的离屏窗口和 5 秒自动退出，只在本次临时目录写文件。
     if ($Offscreen) { $argsList += @('--export-csv', "performance=$name.csv") }
     $p = Start-Process -FilePath $exePath -WorkingDirectory $root -ArgumentList $argsList -PassThru
     $script:procs.Add($p)
     if ($Offscreen) { return @{ Process = $p; LogDir = $logDir } }
-    $h = [IntPtr]::Zero
-    for ($i = 0; $i -lt 150 -and $h -eq [IntPtr]::Zero; $i++) {
-        Start-Sleep -Milliseconds 100
-        $p.Refresh()
-        if ($p.HasExited) { throw "进程提前退出，退出码 $($p.ExitCode)" }
-        $h = $p.MainWindowHandle
-    }
+    $h = Wait-MainWindow $p 150
     if ($h -eq [IntPtr]::Zero) { throw '等不到主窗口' }
     @{ Process = $p; Handle = $h; LogDir = $logDir }
 }
@@ -63,11 +50,6 @@ function Close-App($app) {
     $app.Process.Refresh()
     if (-not $app.Process.CloseMainWindow()) { throw '未能向当前主窗口发送 WM_CLOSE' }
     if (-not $app.Process.WaitForExit(20000)) { $app.Process.Kill(); throw '收到 WM_CLOSE 后 20 秒内未退出' }
-}
-
-function Log-Lines($app) {
-    $log = Get-ChildItem $app.LogDir -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1
-    (Get-Content $log.FullName -Raw -Encoding utf8) -split "`r?`n"
 }
 
 # 忙循环子进程：所有逻辑处理器各一个线程自旋 $Seconds 秒，高优先级，保证它是这几秒里占用 CPU 最高的进程。

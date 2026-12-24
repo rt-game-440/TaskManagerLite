@@ -12,6 +12,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/wait.ps1"
+. "$PSScriptRoot/lib/process.ps1"
 Add-Type @'
 using System;
 using System.Collections.Generic;
@@ -47,11 +49,7 @@ $target = Join-Path $dir $name
 Copy-Item (Join-Path $env:WINDIR 'System32\PING.EXE') $target
 $env:TML_LOG_DIR = Join-Path ([System.IO.Path]::GetTempPath()) "tml-menu-log"
 
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 
 # 剪贴板原有文本，结束时还原。
 $savedClip = try { Get-Clipboard -Raw -ErrorAction Stop } catch { $null }
@@ -63,17 +61,6 @@ try {
 
     function Start-App($action) {
         Start-Process $exePath -ArgumentList '--menu-action', "${action}:$($child.Id)" -PassThru
-    }
-    function Stop-App($p) { if ($p -and -not $p.HasExited) { $p.Kill(); $p.WaitForExit() } }
-    # 等待 $probe 返回非空，最多 $seconds 秒。
-    function Wait-For([scriptblock]$probe, [int]$seconds = 20) {
-        $end = (Get-Date).AddSeconds($seconds)
-        while ((Get-Date) -lt $end) {
-            $v = & $probe
-            if ($v) { return $v }
-            Start-Sleep -Milliseconds 300
-        }
-        return $null
     }
 
     # 复制路径

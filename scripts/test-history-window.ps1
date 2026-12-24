@@ -12,54 +12,23 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/app.ps1"
+. "$PSScriptRoot/lib/window.ps1"
+. "$PSScriptRoot/lib/log.ps1"
 $exePath = (Resolve-Path $Exe).Path
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class Win {
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
-    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
-}
-'@
 
 $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-histwin-$(Get-Random)"
 New-Item -ItemType Directory -Force $root | Out-Null
-$failures = New-Object System.Collections.Generic.List[string]
-function Check($ok, $msg) {
-    if ($ok) { "  通过：$msg" } else { "  失败：$msg"; $script:failures.Add($msg) }
-}
+. "$PSScriptRoot/lib/check-list.ps1"
 function Field($line, $key) { if ($line -match "$key=(-?\d+)") { [int64]$Matches[1] } else { -1 } }
-function Word($line, $key) { if ($line -match "$key=(\S+)") { $Matches[1] } else { '' } }
 
 # 启动实例，等主窗口；返回 @{Process; Handle; SettingsDir; LogDir}。
 function Start-App($name, $json, $extraArgs = @()) {
-    $settingsDir = Join-Path $root "settings-$name"
-    $logDir = Join-Path $root "logs-$name"
-    New-Item -ItemType Directory -Force $settingsDir, $logDir | Out-Null
-    if ($null -ne $json) { Set-Content -Path (Join-Path $settingsDir 'settings.json') -Value $json -Encoding utf8 }
-    $env:TML_SETTINGS_DIR = $settingsDir
-    $env:TML_LOG_DIR = $logDir
+    $envDirs = New-AppEnv $root $name $json
     $p = Start-Process -FilePath $exePath -ArgumentList (@('--allow-multiple') + $extraArgs) -PassThru
-    $h = [IntPtr]::Zero
-    for ($i = 0; $i -lt 150 -and $h -eq [IntPtr]::Zero; $i++) {
-        Start-Sleep -Milliseconds 100
-        $p.Refresh()
-        if ($p.HasExited) { throw "进程提前退出，退出码 $($p.ExitCode)" }
-        $h = $p.MainWindowHandle
-    }
+    $h = Wait-MainWindow $p 150
     if ($h -eq [IntPtr]::Zero) { $p.Kill(); throw '等不到主窗口' }
-    @{ Process = $p; Handle = $h; SettingsDir = $settingsDir; LogDir = $logDir }
-}
-
-function Close-App($app) {
-    [void][Win]::PostMessage($app.Handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
-    if (-not $app.Process.WaitForExit(10000)) { $app.Process.Kill(); throw '收到 WM_CLOSE 后 10 秒内未退出' }
-}
-
-function Log-Lines($app) {
-    $log = Get-ChildItem $app.LogDir -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1
-    (Get-Content $log.FullName -Raw -Encoding utf8) -split "`r?`n"
+    @{ Process = $p; Handle = $h; SettingsDir = $envDirs.SettingsDir; LogDir = $envDirs.LogDir }
 }
 
 function Saved-Settings($app) { Get-Content (Join-Path $app.SettingsDir 'settings.json') -Raw -Encoding utf8 | ConvertFrom-Json }
@@ -125,11 +94,11 @@ try {
         $app = Start-App "gap-$name" "{`"history_window`": `"5m`", `"background_sampling`": $($background.ToString().ToLower())}"
         $apps += $app
         Start-Sleep -Seconds 4
-        [void][Win]::ShowWindow($app.Handle, 6)   # SW_MINIMIZE
+        [void][TmlWindow]::ShowWindow($app.Handle, 6)   # SW_MINIMIZE
         Start-Sleep -Milliseconds 1500
-        if (-not [Win]::IsIconic($app.Handle)) { throw '窗口没有最小化' }
+        if (-not [TmlWindow]::IsIconic($app.Handle)) { throw '窗口没有最小化' }
         Start-Sleep -Seconds $HiddenSeconds
-        [void][Win]::ShowWindow($app.Handle, 9)   # SW_RESTORE
+        [void][TmlWindow]::ShowWindow($app.Handle, 9)   # SW_RESTORE
         Start-Sleep -Seconds 3
         $report = Log-Lines $app | Where-Object { $_ -match '恢复可见' } | Select-Object -Last 1
         "  后台采样$name 日志：$report"

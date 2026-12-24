@@ -12,6 +12,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/wait.ps1"
+. "$PSScriptRoot/lib/process.ps1"
+. "$PSScriptRoot/lib/log.ps1"
 $exePath = (Resolve-Path $Exe).Path
 $id = Get-Random -Maximum 99999999
 $dir = Join-Path ([System.IO.Path]::GetTempPath()) "tml-prio-$id"
@@ -22,19 +25,9 @@ Copy-Item (Join-Path $env:WINDIR 'System32\PING.EXE') $target
 $logDir = Join-Path $dir 'logs'
 $env:TML_LOG_DIR = $logDir
 
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 
-function Log-Text {
-    $t = ''
-    Get-ChildItem $logDir -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
-        $t += (Get-Content $_.FullName -Raw -Encoding utf8)
-    }
-    $t
-}
+function Log-Text { Read-AllLogs $logDir }
 
 $child = $null
 try {
@@ -44,16 +37,6 @@ try {
 
     function Run-App($action, $pid_, $arg) {
         Start-Process $exePath -ArgumentList '--menu-action', "${action}:${pid_}:${arg}" -PassThru
-    }
-    function Stop-App($p) { if ($p -and -not $p.HasExited) { $p.Kill(); $p.WaitForExit() } }
-    function Wait-For([scriptblock]$probe, [int]$seconds = 20) {
-        $end = (Get-Date).AddSeconds($seconds)
-        while ((Get-Date) -lt $end) {
-            $v = & $probe
-            if ($v) { return $v }
-            Start-Sleep -Milliseconds 300
-        }
-        return $null
     }
     function Prio { $child.Refresh(); [string]$child.PriorityClass }
     function Mask { $child.Refresh(); [int64]$child.ProcessorAffinity }

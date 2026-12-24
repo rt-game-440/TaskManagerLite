@@ -15,11 +15,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $exePath = (Resolve-Path $Exe).Path
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 
 Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @"

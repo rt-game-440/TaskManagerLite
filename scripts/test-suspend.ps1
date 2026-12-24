@@ -14,6 +14,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/wait.ps1"
+. "$PSScriptRoot/lib/log.ps1"
+. "$PSScriptRoot/lib/hook-app.ps1"
+. "$PSScriptRoot/lib/app-row.ps1"
 $exePath = (Resolve-Path $Exe).Path
 $id = Get-Random -Maximum 99999999
 $dir = Join-Path ([System.IO.Path]::GetTempPath()) "tml-sus-$id"
@@ -43,19 +47,9 @@ public static class TmlSus {
 }
 '@
 
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 
-function Log-Text {
-    $t = ''
-    Get-ChildItem $logDir -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
-        $t += (Get-Content $_.FullName -Raw -Encoding utf8)
-    }
-    $t
-}
+function Log-Text { Read-AllLogs $logDir }
 
 # 所有线程都在 Suspended 等待原因：1 = 是，0 = 否，-1 = 进程不存在。
 function Suspended-State($procId) {
@@ -76,23 +70,6 @@ function Run-App($action, $pid_, $extra = '') {
     $arg = "${action}:${pid_}${extra}"
     $p = Start-Process $exePath -ArgumentList '--menu-action', $arg -PassThru -RedirectStandardError $err
     [pscustomobject]@{ Proc = $p; Err = $err }
-}
-function Stderr-Text($app) {
-    if (Test-Path $app.Err) {
-        $t = Get-Content $app.Err -Raw -Encoding utf8
-        if ($t) { return $t }
-    }
-    ''
-}
-function Stop-App($app) { if ($app -and $app.Proc -and -not $app.Proc.HasExited) { $app.Proc.Kill(); $app.Proc.WaitForExit() } }
-function Wait-For($probe, $seconds) {
-    $end = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $end) {
-        $v = & $probe
-        if ($v) { return $v }
-        Start-Sleep -Milliseconds 300
-    }
-    return $null
 }
 
 $child = $null
@@ -164,15 +141,7 @@ try {
 
     # 应用行：一个有可见窗口的 PowerShell（WinForms 窗体）带一个 ping 孙进程，分组视图里是一个应用行。
     $marker = "tml-sus-app-$id"
-    $script = @"
-Add-Type -AssemblyName System.Windows.Forms
-`$p = Start-Process '$target' -ArgumentList '-t','-w','7777','127.0.0.1' -WindowStyle Hidden -PassThru
-`$f = New-Object System.Windows.Forms.Form
-`$f.Text = '$marker'
-`$f.Add_FormClosed({ try { `$p.Kill() } catch {} })
-[System.Windows.Forms.Application]::Run(`$f)
-"@
-    $parent = Start-Process pwsh -ArgumentList '-NoProfile', '-Command', $script -PassThru
+    $parent = Start-AppRowParent $target $marker
     $grand = Wait-For {
         Get-CimInstance Win32_Process -Filter "ParentProcessId=$($parent.Id)" -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -eq $name } | Select-Object -First 1

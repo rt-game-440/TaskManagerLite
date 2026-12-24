@@ -15,11 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $exePath = (Resolve-Path $Exe).Path
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 
 # 启动一个实例执行动作，等日志出现 $pattern 后结束它，返回日志全文与进程是否仍在运行。
 function Run-Action($spec, $pattern, [int]$seconds = 30) {

@@ -13,6 +13,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/wait.ps1"
+. "$PSScriptRoot/lib/app.ps1"
+. "$PSScriptRoot/lib/log.ps1"
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System;
@@ -68,34 +71,18 @@ New-Item -ItemType Directory -Force $root | Out-Null
 $WM_APP_CALLBACK = 0x8001; $WM_LBUTTONUP = 0x0202; $WM_RBUTTONUP = 0x0205
 $WM_COMMAND = 0x0111; $WM_CLOSE = 0x0010; $WM_CANCELMODE = 0x001F
 $CMD_EXIT = 1002
-$failures = New-Object System.Collections.Generic.List[string]
+. "$PSScriptRoot/lib/check-list.ps1"
 $started = New-Object System.Collections.Generic.List[object]
-function Check($ok, $msg) {
-    if ($ok) { "  通过：$msg" } else { "  失败：$msg"; $script:failures.Add($msg) }
-}
-function WaitUntil([scriptblock]$cond, $sec) {
-    $end = (Get-Date).AddSeconds($sec)
-    while ((Get-Date) -lt $end) { if (& $cond) { return $true }; Start-Sleep -Milliseconds 100 }
-    [bool](& $cond)
-}
 
 # 启动主实例（单实例模式，close_to_tray=true）。返回 @{ Process; Main; Tray; Log; Env }。
 function Start-Primary([bool]$background, [bool]$closeToTray = $true) {
     $id = "tray$(Get-Random)"
-    $settingsDir = Join-Path $root "settings-$id"; $logDir = Join-Path $root "logs-$id"
-    New-Item -ItemType Directory -Force $settingsDir, $logDir | Out-Null
     $json = '{"close_to_tray": ' + $closeToTray.ToString().ToLower() + ', "background_sampling": ' + $background.ToString().ToLower() + '}'
-    Set-Content -Path (Join-Path $settingsDir 'settings.json') -Value $json -Encoding utf8
-    $env:TML_INSTANCE_ID = $id; $env:TML_SETTINGS_DIR = $settingsDir; $env:TML_LOG_DIR = $logDir
+    $logDir = (New-AppEnv $root $id $json).LogDir
+    $env:TML_INSTANCE_ID = $id
     $p = Start-Process -FilePath $exePath -PassThru
     $script:started.Add($p)
-    $main = [IntPtr]::Zero
-    for ($i = 0; $i -lt 100 -and $main -eq [IntPtr]::Zero; $i++) {
-        Start-Sleep -Milliseconds 100
-        $p.Refresh()
-        if ($p.HasExited) { throw "主实例提前退出，退出码 $($p.ExitCode)" }
-        $main = $p.MainWindowHandle
-    }
+    $main = Wait-MainWindow $p 100 '主实例'
     if ($main -eq [IntPtr]::Zero) { throw '等不到主窗口' }
     $tray = [IntPtr]::Zero
     [void](WaitUntil { $t = [Win]::ByClass([uint32]$p.Id, 'TaskManagerLiteTray', $false); if ($t.Count -gt 0) { $script:tmp = $t[0]; $true } else { $false } } 10)
@@ -105,10 +92,7 @@ function Start-Primary([bool]$background, [bool]$closeToTray = $true) {
 function Click-Tray($app, $msg) {
     [void][Win]::PostMessage($app.Tray, $WM_APP_CALLBACK, [IntPtr]1, [IntPtr]$msg)
 }
-function Log-Text($app) {
-    $f = Get-ChildItem $app.LogDir -Filter *.log | Select-Object -First 1
-    if ($f) { Get-Content $f.FullName -Raw -Encoding utf8 } else { '' }
-}
+function Log-Text($app) { Read-FirstLog $app.LogDir }
 function Stop-Own($app) {
     if (-not $app.Process.HasExited) { $app.Process.Kill(); [void]$app.Process.WaitForExit(3000) }
 }

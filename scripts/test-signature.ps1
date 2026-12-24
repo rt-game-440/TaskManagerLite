@@ -21,11 +21,7 @@ $env:TML_LOG_DIR = Join-Path $dir 'logs'
 New-Item -ItemType Directory -Force $env:TML_SETTINGS_DIR | Out-Null
 '{"detail_columns":[{"id":"signature"}]}' | Set-Content (Join-Path $env:TML_SETTINGS_DIR 'settings.json') -Encoding utf8
 
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 
 # 未签名目标：把自己编译的 exe 复制一份（本项目产物没有 Authenticode 签名）。
 $unsigned = Join-Path $dir "tml-unsigned-$id.exe"

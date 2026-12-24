@@ -16,6 +16,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/wait.ps1"
+. "$PSScriptRoot/lib/app.ps1"
+. "$PSScriptRoot/lib/log.ps1"
+. "$PSScriptRoot/lib/interactive.ps1"
+. "$PSScriptRoot/lib/expect-log.ps1"
 . "$PSScriptRoot/clipboard.ps1"
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -23,48 +28,12 @@ using System;
 using System.Runtime.InteropServices;
 public static class Win {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
-    [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr extra; }
-    [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
-    [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
-    [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public InputUnion u; }
-    [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] inputs, int size);
-    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
-    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, int data, UIntPtr extra);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 
-    // 同时按下 vks（按顺序），再按相反顺序松开。
-    public static void Chord(params ushort[] vks) {
-        foreach (var vk in vks) Send(vk, false);
-        System.Threading.Thread.Sleep(30);
-        for (int i = vks.Length - 1; i >= 0; i--) Send(vks[i], true);
-    }
-    static void Send(ushort vk, bool up) {
-        var inp = new INPUT[1];
-        inp[0].type = 1;
-        inp[0].u.ki.vk = vk;
-        inp[0].u.ki.scan = (ushort)MapVirtualKey(vk, 0);
-        inp[0].u.ki.flags = up ? 2u : 0u;
-        SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
-        System.Threading.Thread.Sleep(15);
-    }
-    // 把窗口带到前台：先轻点一下 Alt 解除前台锁，再 SetForegroundWindow。
-    public static bool Foreground(IntPtr h) {
-        keybd_event(0x12, 0, 0, UIntPtr.Zero);
-        keybd_event(0x12, 0, 2, UIntPtr.Zero);
-        ShowWindow(h, 9);
-        return SetForegroundWindow(h);
-    }
-    public static uint ForegroundPid() {
-        uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid;
-    }
     public static void Wheel(int clicks) { mouse_event(0x0800, 0, 0, clicks * 120, UIntPtr.Zero); }
 }
 '@
@@ -78,77 +47,32 @@ $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-shortcuts-test-$(Get-Ra
 $settingsDir = Join-Path $root 'settings'; $logDir = Join-Path $root 'logs'
 New-Item -ItemType Directory -Force $settingsDir, $logDir | Out-Null
 $VK_CTRL = [uint16]0x11; $VK_ESC = [uint16]0x1B; $VK_F5 = [uint16]0x74; $VK_F = [uint16]0x46; $VK_M = [uint16]0x4D
-$failures = New-Object System.Collections.Generic.List[string]
+. "$PSScriptRoot/lib/check-list.ps1"
 $mini = $false
 
-function Check($ok, $msg) {
-    if ($ok) { "  通过：$msg" } else { "  失败：$msg"; $script:failures.Add($msg) }
-}
-function WaitUntil([scriptblock]$cond, $sec) {
-    $end = (Get-Date).AddSeconds($sec)
-    while ((Get-Date) -lt $end) { if (& $cond) { return $true }; Start-Sleep -Milliseconds 100 }
-    [bool](& $cond)
-}
-function Log-Text {
-    $f = Get-ChildItem $logDir -Filter *.log -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($f) { Get-Content $f.FullName -Raw -Encoding utf8 } else { '' }
-}
-function Log-Count($pattern) { ([regex]::Matches((Log-Text), $pattern)).Count }
+function Log-Text { Read-FirstLog $logDir }
+$expectLogSec = 4; $expectNoLogMs = 800
 # 最后一次匹配的第 1 个捕获组（没有匹配返回 $null）。
 function Log-Last($pattern) {
     $m = [regex]::Matches((Log-Text), $pattern)
     if ($m.Count -gt 0) { $m[$m.Count - 1].Groups[1].Value } else { $null }
 }
-# 执行 $action，等日志里 $pattern 的匹配数增加。
-function Expect-Log([scriptblock]$action, $pattern, $msg, $sec = 4) {
-    $before = Log-Count $pattern
-    & $action
-    Check (WaitUntil { (Log-Count $pattern) -gt $before } $sec) $msg
-}
-# 执行 $action，等一会儿，日志里 $pattern 的匹配数不应增加。
-function Expect-No-Log([scriptblock]$action, $pattern, $msg) {
-    $before = Log-Count $pattern
-    & $action
-    Start-Sleep -Milliseconds 800
-    Check ((Log-Count $pattern) -eq $before) $msg
-}
-function Focus-App {
-    for ($i = 0; $i -lt 10; $i++) {
-        [void][Win]::Foreground($script:main)
-        Start-Sleep -Milliseconds 150
-        if ([Win]::ForegroundPid() -eq [uint32]$script:app.Id) { return }
-    }
-    throw '无法把应用窗口带到前台（需要交互式桌面，且运行期间不要切换窗口）'
-}
 # 迷你窗口里不能再把主窗口带到前台（会把它还原），所以由 $script:mini 切换为只检查前台进程。
 function Focus-Keys {
     if ($script:mini) {
-        if ([Win]::ForegroundPid() -ne [uint32]$script:app.Id) { throw '迷你窗口不在前台，无法验证' }
+        if ([TmlInput]::ForegroundPid() -ne [uint32]$script:app.Id) { throw '迷你窗口不在前台，无法验证' }
     } else { Focus-App }
 }
-function Ctrl-Key([uint16]$vk) { Focus-Keys; [Win]::Chord($VK_CTRL, $vk) }
-function Press([uint16]$vk) { Focus-Keys; [Win]::Chord($vk) }
+function Ctrl-Key([uint16]$vk) { Focus-Keys; [TmlInput]::Chord($VK_CTRL, $vk) }
+function Press([uint16]$vk) { Focus-Keys; [TmlInput]::Chord($vk) }
 function Type-Text($text) {
     Focus-Keys
-    foreach ($c in $text.ToUpper().ToCharArray()) { [Win]::Chord([uint16][int]$c); Start-Sleep -Milliseconds 40 }
+    foreach ($c in $text.ToUpper().ToCharArray()) { [TmlInput]::Chord([uint16][int]$c); Start-Sleep -Milliseconds 40 }
 }
 # 字母按键可能停留在中文输入法的候选框里。数字仍逐键输入，名称、地址和长文本一次粘贴。
 function Paste-Search($text) {
     Set-Clipboard -Value $text
     Ctrl-Key ([uint16]0x56)
-}
-function Shot($name) {
-    Start-Sleep -Milliseconds 500
-    $r = New-Object Win+RECT
-    [void][Win]::GetWindowRect($script:main, [ref]$r)
-    $w = $r.R - $r.L; $h = $r.B - $r.T
-    $bmp = New-Object System.Drawing.Bitmap $w, $h
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size $w, $h))
-    $g.Dispose()
-    $file = Join-Path $Out "$name.png"
-    $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
-    "  截图 ${w}x${h} -> $file"
 }
 
 $env:TML_INSTANCE_ID = "shortcuts$(Get-Random)"
@@ -157,13 +81,7 @@ $env:TML_LOG_DIR = $logDir
 $app = $null
 try {
     $app = Start-Process -FilePath $exePath -ArgumentList '--allow-multiple' -PassThru
-    $main = [IntPtr]::Zero
-    for ($i = 0; $i -lt 100 -and $main -eq [IntPtr]::Zero; $i++) {
-        Start-Sleep -Milliseconds 100
-        $app.Refresh()
-        if ($app.HasExited) { throw "实例提前退出，退出码 $($app.ExitCode)" }
-        if ($app.MainWindowHandle -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($app.MainWindowHandle)) { $main = $app.MainWindowHandle }
-    }
+    $main = Wait-MainWindow $app 100 '实例' { param($h) [Win]::IsWindowVisible($h) }
     if ($main -eq [IntPtr]::Zero) { throw '等不到主窗口' }
     Check (WaitUntil { (Log-Count '首个快照帧') -gt 0 } 10) '应用已出首个快照'
     Focus-App
