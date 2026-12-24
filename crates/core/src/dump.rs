@@ -17,7 +17,7 @@ use windows::Win32::System::SystemInformation::IMAGE_FILE_MACHINE;
 use windows::Win32::System::Threading::{IsWow64Process2, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
 use windows::core::HSTRING;
 
-use crate::control::OwnedHandle;
+use crate::win::OwnedHandle;
 use crate::error::SystemError;
 use crate::procctl::{ProcessControlError, eco_protected_pid, open_checked};
 use crate::snapshot::ProcessKey;
@@ -70,10 +70,7 @@ impl DumpError {
         match self {
             Self::Gone | Self::Protected | Self::Bitness => 0,
             Self::AccessDenied => ERROR_ACCESS_DENIED.0 as i32,
-            Self::CreateFile(e) | Self::Write(e) | Self::System(e) => match e {
-                SystemError::Win32(c) => *c,
-                SystemError::Other { code, .. } => *code,
-            },
+            Self::CreateFile(e) | Self::Write(e) | Self::System(e) => e.code(),
         }
     }
 }

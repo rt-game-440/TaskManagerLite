@@ -725,10 +725,7 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
-    }
+    use crate::win::wide;
 
     #[test]
     fn parses_enumerated_entries() {

@@ -1,6 +1,7 @@
 //! IFEO 登记的集成测试：只在 `HKCU\Software\TaskManagerLite-test\<随机名>` 下读写真实注册表，
 //! 绝不触碰 HKLM 的真实 IFEO 键；每个测试结束（含 panic）都会删掉自己的测试键。
 
+use tml_core::wide;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,10 +12,6 @@ use windows::core::PCWSTR;
 /// `Debugger` 值的字符串原文（非字符串类型为 `None`）。
 fn text(v: Option<DebuggerValue>) -> Option<String> {
     v.and_then(|v| v.text().map(str::to_owned))
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
 }
 
 /// 使用测试键的测试串行执行：Drop 会在父键为空时删掉父键，与另一个测试在父键下建子键并发时，
@@ -44,7 +41,7 @@ impl TestKey {
     }
 
     fn key_exists(&self) -> bool {
-        let sub = wide(&format!(r"{}\Taskmgr.exe", self.root));
+        let sub = wide(format!(r"{}\Taskmgr.exe", self.root));
         let mut k = windows::Win32::System::Registry::HKEY::default();
         let e = unsafe {
             windows::Win32::System::Registry::RegOpenKeyExW(
@@ -197,7 +194,7 @@ fn 撤销时保留键里的其他值() {
     ifeo.register(&exe, false).unwrap();
 
     // 往同一个键里写一个别的值（例如用户自己加的 GlobalFlag）。
-    let sub = wide(&format!(r"{}\Taskmgr.exe", k.root));
+    let sub = wide(format!(r"{}\Taskmgr.exe", k.root));
     unsafe {
         use windows::Win32::System::Registry::{HKEY, KEY_SET_VALUE, REG_DWORD, RegCloseKey, RegOpenKeyExW, RegSetValueExW};
         let mut h = HKEY::default();
@@ -217,7 +214,7 @@ fn write_raw_debugger(k: &TestKey, ty: windows::Win32::System::Registry::REG_VAL
     use windows::Win32::System::Registry::{
         HKEY, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, RegCloseKey, RegCreateKeyExW, RegSetValueExW,
     };
-    let sub = wide(&format!(r"{}\Taskmgr.exe", k.root));
+    let sub = wide(format!(r"{}\Taskmgr.exe", k.root));
     unsafe {
         let mut h = HKEY::default();
         assert_eq!(

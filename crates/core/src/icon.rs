@@ -16,6 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GetIconInfo, HICON, ICONINFO, IDI_APPLICATION, IMAGE_ICON, LR_SHARED, LoadImageW, PrivateExtractIconsW,
 };
 
+use crate::win::wide;
+
 /// 一个图标的像素，RGBA 字节序，非预乘，自上而下。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IconBitmap {
@@ -114,15 +116,10 @@ fn hicon_to_rgba(icon: HICON) -> Option<IconBitmap> {
     Some(IconBitmap { width, height, rgba: px })
 }
 
-fn to_wide(path: &Path) -> Vec<u16> {
-    use std::os::windows::ffi::OsStrExt;
-    path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
-}
-
 /// 按目标像素尺寸直接从文件资源里取最接近的图标。`index` 为非负时是图标序号，
 /// 为负时取资源 ID（`-id`）；文件没有图标资源时失败。只读文件资源，不加载外壳。
 fn extract_indexed(path: &Path, index: i32, px: u32) -> Option<IconBitmap> {
-    let wide = to_wide(path);
+    let wide = wide(path);
     // PrivateExtractIconsW 的文件名参数是固定的 MAX_PATH 缓冲区。
     if wide.len() > 260 {
         return None;

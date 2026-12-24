@@ -1,9 +1,10 @@
 //! GPU PDH 采样。按物理引擎先跨进程求和，再取最忙引擎作为整卡利用率。
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use windows::core::PCWSTR;
-use windows::Win32::System::Performance::*;
+use windows::Win32::System::Performance::PDH_HCOUNTER;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
+
+use crate::pdh::{Query, counter_rows};
 
 mod memory;
 pub use memory::{GpuMemoryEntry, GpuMemoryError, GpuMemoryRequest, GpuMemorySample};
@@ -72,57 +73,6 @@ fn identity(name: &str) -> Option<(&str, &str)> {
 }
 
 /// 整卡和按需明细各持有一份查询，明细的启停不影响引擎的差分基线。
-struct Query(PDH_HQUERY);
-impl Drop for Query {
-    fn drop(&mut self) { unsafe { PdhCloseQuery(self.0); } }
-}
-
-impl Query {
-    fn open() -> Result<Self, u32> {
-        let mut query = PDH_HQUERY::default();
-        let status = unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) };
-        if status != 0 { return Err(status); }
-        Ok(Self(query))
-    }
-
-    fn counter(&self, path: &str) -> Result<PDH_HCOUNTER, u32> {
-        let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
-        let mut counter = PDH_HCOUNTER::default();
-        let status = unsafe { PdhAddEnglishCounterW(self.0, PCWSTR(wide.as_ptr()), 0, &mut counter) };
-        if status != 0 { return Err(status); }
-        Ok(counter)
-    }
-
-    fn collect(&mut self) -> Result<(), u32> {
-        let status = unsafe { PdhCollectQueryData(self.0) };
-        if status != 0 { return Err(status); }
-        Ok(())
-    }
-}
-
-fn counter_rows(counter: PDH_HCOUNTER) -> Result<Vec<(String, f64)>, u32> {
-    unsafe {
-        let (mut bytes, mut count) = (0, 0);
-        let status = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None);
-        if status != PDH_MORE_DATA && status != 0 { return Err(status); }
-        if bytes == 0 { return Ok(Vec::new()); }
-        let mut buf = vec![0u64; (bytes as usize).div_ceil(8)];
-        let status = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, Some(buf.as_mut_ptr().cast()));
-        if status != 0 { return Err(status); }
-        let items = std::slice::from_raw_parts(buf.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(), count as usize);
-        let rows: Vec<_> = items.iter().filter_map(|v| {
-            if v.FmtValue.CStatus > 1 { return None; }
-            let value = v.FmtValue.Anonymous.doubleValue;
-            (value.is_finite() && value >= 0.0).then(|| v.szName.to_string().ok().map(|n| (n, value))).flatten()
-        }).collect();
-        if rows.is_empty() && !items.is_empty() {
-            let code = items[0].FmtValue.CStatus;
-            return Err(if code > 1 { code } else { PDH_INVALID_DATA });
-        }
-        Ok(rows)
-    }
-}
-
 pub(crate) struct GpuProbe {
     query: Query,
     counters: [PDH_HCOUNTER; 3],

@@ -40,6 +40,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, PCWSTR, w};
 
+use crate::win::wide;
+
 /// 测试隔离：环境变量 `TML_INSTANCE_ID` 非空时追加到对象名后，自动化测试可以在已有真实实例的机器上
 /// 验证单实例行为而不互相干扰（只影响本进程及其子进程）。
 fn object_names() -> &'static [Vec<u16>; 2] {
@@ -47,7 +49,7 @@ fn object_names() -> &'static [Vec<u16>; 2] {
     NAMES.get_or_init(|| {
         let suffix = std::env::var("TML_INSTANCE_ID").map(|s| format!(".{s}")).unwrap_or_default();
         ["Local\\TaskManagerLite.SingleInstance", "Local\\TaskManagerLite.Activate"]
-            .map(|n| format!("{n}{suffix}").encode_utf16().chain(Some(0)).collect())
+            .map(|n| wide(format!("{n}{suffix}")))
     })
 }
 fn mutex_name() -> PCWSTR {

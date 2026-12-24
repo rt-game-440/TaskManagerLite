@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{ERROR_CANCELLED, WAIT_OBJECT_0};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
 use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
@@ -17,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{HRESULT, HSTRING, PCWSTR, w};
 
 use crate::error::{ElevationError, SystemError};
+use crate::win::OwnedHandle;
 
 /// 专用退出码的起点（bit 29，customer 位）。
 pub(crate) const CHILD_CODE_BASE: u32 = 0x2000_0000;
@@ -83,18 +84,15 @@ pub(crate) fn run_as_admin(exe: &Path, args: &str) -> Result<u32, RunAsError> {
     if process.is_invalid() {
         return Err(RunAsError::NoHandle);
     }
-    let result = unsafe {
-        if WaitForSingleObject(process, 60_000) == WAIT_OBJECT_0 {
+    let process = OwnedHandle::from_raw(process);
+    unsafe {
+        if WaitForSingleObject(process.raw(), 60_000) == WAIT_OBJECT_0 {
             let mut code = 1u32;
-            GetExitCodeProcess(process, &mut code).map(|()| code).map_err(RunAsError::Wait)
+            GetExitCodeProcess(process.raw(), &mut code).map(|()| code).map_err(RunAsError::Wait)
         } else {
             Err(RunAsError::Timeout)
         }
-    };
-    unsafe {
-        let _ = CloseHandle(process);
     }
-    result
 }
 
 /// 以固定参数启动提权的本程序子进程并等待它退出；退出码按模块开头的约定解释。

@@ -27,6 +27,7 @@ use windows::core::{HSTRING, PCWSTR, PWSTR};
 
 use crate::elevate::{RunAsError, run_as_admin};
 use crate::error::SystemError;
+use crate::win::wide;
 
 /// 真实的 IFEO 键（相对 `HKEY_LOCAL_MACHINE`）。
 const SYSTEM_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\Taskmgr.exe";
@@ -326,10 +327,6 @@ pub fn launched_as_taskmgr_debugger(args: &[String]) -> bool {
     })
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
-
 enum RawValue {
     Text(String),
     /// 非字符串类型的注册表值类型号。
@@ -471,7 +468,7 @@ impl Ifeo {
             return Err(from_win32(e));
         }
         let key = Key(key);
-        let data: Vec<u8> = wide(&debugger_value(exe)).iter().flat_map(|c| c.to_le_bytes()).collect();
+        let data: Vec<u8> = wide(debugger_value(exe)).iter().flat_map(|c| c.to_le_bytes()).collect();
         let name = wide(VALUE_NAME);
         let e = unsafe { RegSetValueExW(key.0, PCWSTR(name.as_ptr()), None, REG_SZ, Some(&data)) };
         if e != ERROR_SUCCESS {

@@ -14,12 +14,12 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use windows::Wdk::System::Threading::{NtQueryInformationProcess, PROCESSINFOCLASS};
-use windows::Win32::Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, NTSTATUS};
+use windows::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, NTSTATUS};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::{GetCurrentProcess, PROCESS_DUP_HANDLE, PROCESS_QUERY_INFORMATION};
 use windows::core::w;
 
-use crate::control::OwnedHandle;
+use crate::win::OwnedHandle;
 use crate::error::SystemError;
 use crate::procctl::{ProcessControlError, open_checked};
 use crate::snapshot::ProcessKey;
@@ -63,8 +63,7 @@ impl HandleError {
     pub fn code(&self) -> i32 {
         match self {
             Self::AccessDenied => 5,
-            Self::System(SystemError::Win32(c)) => *c,
-            Self::System(SystemError::Other { code, .. }) => *code,
+            Self::System(e) => e.code(),
             _ => 0,
         }
     }
@@ -161,7 +160,7 @@ fn type_cache() -> &'static Mutex<HashMap<u32, String>> {
 }
 
 /// 把目标进程里的句柄复制到本进程（同样的访问权限）。
-fn duplicate(process: HANDLE, value: u64) -> Option<HANDLE> {
+fn duplicate(process: HANDLE, value: u64) -> Option<OwnedHandle> {
     let mut dup = HANDLE::default();
     // SAFETY: process 是带 PROCESS_DUP_HANDLE 的有效句柄；dup 是有效的输出位置。
     unsafe {
@@ -176,7 +175,7 @@ fn duplicate(process: HANDLE, value: u64) -> Option<HANDLE> {
         )
     }
     .ok()?;
-    Some(dup)
+    Some(OwnedHandle::from_raw(dup))
 }
 
 /// 读 `NtQueryObject` 返回的开头那个 `UNICODE_STRING`（类型信息与名称信息的第一个字段都是它）。
@@ -257,12 +256,7 @@ pub fn list_handles(key: ProcessKey) -> Result<Vec<Handle>, HandleError> {
                     return String::new();
                 }
                 *tries += 1;
-                let name = duplicate(process.raw(), e.value as u64).and_then(|d| {
-                    let r = query_object_string(d, 2);
-                    // SAFETY: d 是 duplicate 返回的、本函数独占的句柄。
-                    let _ = unsafe { CloseHandle(d) };
-                    r
-                });
+                let name = duplicate(process.raw(), e.value as u64).and_then(|d| query_object_string(d.raw(), 2));
                 match name {
                     Some(n) if !n.is_empty() => {
                         if let Ok(mut c) = type_cache().lock() {
@@ -286,9 +280,6 @@ pub struct HandleNamer {
     stuck: u32,
 }
 
-// SAFETY: 内部只有一个进程句柄（内核对象句柄，可跨线程使用）与计数。
-unsafe impl Send for HandleNamer {}
-
 impl HandleNamer {
     pub fn open(key: ProcessKey) -> Result<Self, HandleError> {
         if key.pid <= 4 {
@@ -307,18 +298,14 @@ impl HandleNamer {
         let Some(dup) = duplicate(self.process.raw(), h.value) else {
             return NameResult::Failed;
         };
-        let raw = dup.0 as usize;
         let (tx, rx) = mpsc::channel();
+        // 句柄归查名线程所有，用完即关；线程没起来时随闭包一起释放。
         let spawned = std::thread::Builder::new().name("handle-name".into()).spawn(move || {
-            let dup = HANDLE(raw as *mut c_void);
-            let r = query_object_string(dup, 1);
-            // SAFETY: 句柄由本线程独占，用完关闭。
-            let _ = unsafe { CloseHandle(dup) };
+            let r = query_object_string(dup.raw(), 1);
+            drop(dup);
             let _ = tx.send(r);
         });
         if spawned.is_err() {
-            // SAFETY: 线程没起来，句柄还在本线程手里。
-            let _ = unsafe { CloseHandle(dup) };
             return NameResult::Failed;
         }
         match rx.recv_timeout(timeout) {
@@ -336,6 +323,8 @@ impl HandleNamer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::win::wide;
+    use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::CreateEventW;
 
     fn me() -> ProcessKey {
@@ -347,7 +336,7 @@ mod tests {
     #[test]
     fn own_handles_include_a_named_event_with_its_name() {
         let name = format!("tml-handles-test-{}", std::process::id());
-        let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+        let wide = wide(&name);
         let ev = unsafe { CreateEventW(None, true, false, windows::core::PCWSTR(wide.as_ptr())) }.unwrap();
         let list = list_handles(me()).expect("读取自身句柄");
         let mine = list.iter().find(|h| h.value == ev.0 as usize as u64).expect("应有刚创建的事件");

@@ -24,6 +24,7 @@ mod icon;
 mod instance;
 mod memory;
 mod nt;
+mod pdh;
 mod network;
 pub use network::{ConnectionKind, NetworkAdapter};
 mod procctl;
@@ -38,6 +39,7 @@ mod system;
 mod taskmgr;
 pub mod update;
 mod view;
+mod win;
 mod winops;
 
 pub use apps::{app_pids, app_windows};
@@ -74,6 +76,7 @@ pub use taskmgr::{
     check_install_location, debugger_value, launched_as_taskmgr_debugger, run_cli,
     set_replace_taskmgr,
 };
+pub use win::wide;
 pub use winops::{
     INTEGRITY_HIGH, INTEGRITY_MEDIUM, Integrity, WindowError, WindowOp, WindowOps, WindowOutcome, WindowState, apply as apply_window_op,
     integrity_of_pid, is_foreground, needs_elevation, ops_enabled as window_ops_enabled, probe_window,

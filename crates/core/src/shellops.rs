@@ -3,7 +3,6 @@
 //! 参数的整理与校验是纯函数，可以脱离系统窗口测试；真正弹出窗口的只有最后的外壳调用。
 
 use std::ffi::OsStr;
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::ERROR_CANCELLED;
@@ -15,6 +14,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HRESULT, PCWSTR, w};
 
+use crate::win::wide;
 
 /// 外壳操作失败的原因。界面层按枚举映射成显示文案。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,10 +53,6 @@ pub(crate) fn ensure_com() {
         };
     }
     INIT.with(|_| {});
-}
-
-fn wide(s: &OsStr) -> Vec<u16> {
-    s.encode_wide().chain(std::iter::once(0)).collect()
 }
 
 /// 校验要交给外壳的路径：必须是存在的绝对路径。

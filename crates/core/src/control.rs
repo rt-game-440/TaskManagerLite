@@ -2,7 +2,7 @@
 
 use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBreakOnTermination};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_QUERY_INFORMATION,
@@ -17,35 +17,16 @@ use crate::instance::WAIT_FOR_ARG;
 use crate::nt::RawProcess;
 use crate::snapshot::ProcessKey;
 use crate::system::filetime;
-
-pub(crate) struct OwnedHandle(HANDLE);
-
-impl OwnedHandle {
-    pub(crate) fn from_raw(h: HANDLE) -> Self {
-        Self(h)
-    }
-
-    pub(crate) fn raw(&self) -> HANDLE {
-        self.0
-    }
-}
-
-impl Drop for OwnedHandle {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
+use crate::win::OwnedHandle;
 
 pub(crate) fn open(pid: u32, access: PROCESS_ACCESS_RIGHTS) -> windows::core::Result<OwnedHandle> {
-    unsafe { OpenProcess(access, false, pid) }.map(OwnedHandle)
+    unsafe { OpenProcess(access, false, pid) }.map(OwnedHandle::from_raw)
 }
 
 pub(crate) fn create_time(h: &OwnedHandle) -> windows::core::Result<u64> {
     let mut t = [FILETIME::default(); 4];
     let [c, e, k, u] = &mut t;
-    unsafe { GetProcessTimes(h.0, c, e, k, u) }?;
+    unsafe { GetProcessTimes(h.raw(), c, e, k, u) }?;
     Ok(filetime(t[0]))
 }
 
@@ -99,7 +80,7 @@ pub(crate) fn end_process_if(key: ProcessKey, attached: impl FnOnce() -> bool) -
     if !attached() {
         return Ok(false);
     }
-    match unsafe { TerminateProcess(h.0, 1) } {
+    match unsafe { TerminateProcess(h.raw(), 1) } {
         Ok(()) => Ok(true),
         Err(_) if matches!(running(&h), Ok(false)) => Err(EndError::Gone),
         Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => Err(EndError::AccessDenied),
@@ -136,7 +117,7 @@ pub fn is_critical(raw: &RawProcess) -> bool {
             let mut flag = 0u32;
             let status = unsafe {
                 NtQueryInformationProcess(
-                    h.0,
+                    h.raw(),
                     ProcessBreakOnTermination,
                     (&mut flag as *mut u32).cast(),
                     4,

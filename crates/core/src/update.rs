@@ -4,6 +4,7 @@
 //! WinHTTP（遵循系统代理设置），响应的解析与比较是纯函数，可脱离网络单测。
 
 use crate::error::SystemError;
+use crate::win::wide;
 use std::cmp::Ordering;
 use std::fmt;
 use windows::Win32::Networking::WinHttp::{
@@ -266,10 +267,6 @@ fn net_error(e: windows::core::Error) -> UpdateError {
     }
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 /// 用 WinHTTP 发一个 GET 请求，返回 200 响应的正文。
 fn http_get(url: &str, version: &str) -> Result<Vec<u8>, UpdateError> {
     let url_w: Vec<u16> = url.encode_utf16().collect();
@@ -284,7 +281,7 @@ fn http_get(url: &str, version: &str) -> Result<Vec<u8>, UpdateError> {
     let slice = |p: windows::core::PWSTR, len: u32| -> String {
         if p.is_null() { String::new() } else { String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p.0, len as usize) }) }
     };
-    let host = wide(&slice(parts.lpszHostName, parts.dwHostNameLength));
+    let host = wide(slice(parts.lpszHostName, parts.dwHostNameLength));
     let mut object = slice(parts.lpszUrlPath, parts.dwUrlPathLength);
     object.push_str(&slice(parts.lpszExtraInfo, parts.dwExtraInfoLength));
     if object.is_empty() {
@@ -293,7 +290,7 @@ fn http_get(url: &str, version: &str) -> Result<Vec<u8>, UpdateError> {
     let object = wide(&object);
     let secure = parts.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS;
 
-    let agent = wide(&format!("TaskManagerLite/{version}"));
+    let agent = wide(format!("TaskManagerLite/{version}"));
     let session = Handle(unsafe {
         WinHttpOpen(PCWSTR(agent.as_ptr()), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0)
     });

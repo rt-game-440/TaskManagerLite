@@ -86,8 +86,8 @@ impl ThreadError {
     /// 日志用错误码；与系统错误码无关的原因为 0。
     pub fn code(&self) -> i32 {
         match self {
-            Self::System(SystemError::Win32(c)) => *c,
-            Self::System(_) | Self::Gone => 0,
+            Self::System(e) => e.code(),
+            Self::Gone => 0,
         }
     }
 }

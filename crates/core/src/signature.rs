@@ -24,7 +24,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-use crate::control::OwnedHandle;
+use crate::win::{OwnedHandle, wide};
 
 /// 一个文件的签名校验结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,10 +72,6 @@ impl PartialEq for SigSlot {
 
 impl Eq for SigSlot {}
 
-fn wide0(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 /// 校验 `path` 指向的文件。离线，单次耗时通常几毫秒到几十毫秒，调用方应放在低优先级后台线程。
 pub fn verify(path: &Path) -> Signature {
     let file = unsafe {
@@ -91,7 +87,7 @@ pub fn verify(path: &Path) -> Signature {
     }
     .map(OwnedHandle::from_raw);
     let Ok(file) = file else { return Signature::Invalid };
-    let wpath = wide0(&path.to_string_lossy());
+    let wpath = wide(&*path.to_string_lossy());
 
     let mut info = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -191,7 +187,7 @@ fn catalog_with(alg: PCWSTR, file: HANDLE, wpath: &[u16]) -> Option<Signature> {
             let got = CryptCATCatalogInfoFromContext(cat, &mut ci, 0);
             let sig = got.ok().map(|()| {
                 let tag: String = hash.iter().map(|b| format!("{b:02X}")).collect();
-                let tag = wide0(&tag);
+                let tag = wide(&tag);
                 let mut cinfo = WINTRUST_CATALOG_INFO {
                     cbStruct: size_of::<WINTRUST_CATALOG_INFO>() as u32,
                     pcwszCatalogFilePath: PCWSTR(ci.wszCatalogFile.as_ptr()),

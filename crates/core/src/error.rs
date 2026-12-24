@@ -24,6 +24,13 @@ impl SystemError {
         }
     }
 
+    /// 写入日志用的系统错误码：Win32 错误码或 HRESULT；0 表示未知。
+    pub fn code(&self) -> i32 {
+        match self {
+            Self::Win32(code) | Self::Other { code, .. } => *code,
+        }
+    }
+
     /// 是否为“拒绝访问”（`ERROR_ACCESS_DENIED`）。
     pub fn is_access_denied(&self) -> bool {
         self.win32_code() == Some(5)

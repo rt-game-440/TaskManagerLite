@@ -9,10 +9,7 @@ use windows::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS, SystemProcessorPerformanceInformation,
 };
 use windows::Win32::Foundation::{ERROR_SUCCESS, NTSTATUS};
-use windows::Win32::System::Performance::{
-    PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery,
-    PdhCollectQueryData, PdhGetFormattedCounterValue, PdhOpenQueryW,
-};
+use windows::Win32::System::Performance::PDH_HCOUNTER;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Power::{CallNtPowerInformation, PROCESSOR_POWER_INFORMATION, ProcessorInformation};
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
@@ -24,6 +21,9 @@ use windows::Win32::System::Threading::{
     GetActiveProcessorCount, GetActiveProcessorGroupCount, IsProcessorFeaturePresent, PF_VIRT_FIRMWARE_ENABLED,
 };
 use windows::core::{PCWSTR, w};
+
+use crate::pdh::{Query, counter_value};
+use crate::win::wide;
 
 const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
 const CPU_KEY: PCWSTR = w!("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0");
@@ -98,7 +98,7 @@ fn power_max_mhz() -> Option<u32> {
 }
 
 fn registry_string(name: &str) -> Option<String> {
-    let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let name = wide(name);
     let mut bytes = 0u32;
     unsafe {
         let ok = |e: windows::Win32::Foundation::WIN32_ERROR| e == ERROR_SUCCESS;
@@ -123,7 +123,7 @@ fn registry_string(name: &str) -> Option<String> {
 }
 
 fn registry_dword(name: &str) -> Option<u32> {
-    let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let name = wide(name);
     let (mut value, mut bytes) = (0u32, 4u32);
     let e = unsafe {
         RegGetValueW(
@@ -356,7 +356,7 @@ fn usage_between(prev: &[(u64, u64)], cur: &[(u64, u64)]) -> Vec<f32> {
 
 /// PDH 英文计数器 `% Processor Performance`：当前频率相对基准频率的百分比（睿频时 > 100）。
 struct FrequencyCounter {
-    query: PDH_HQUERY,
+    query: Query,
     counter: PDH_HCOUNTER,
 }
 
@@ -365,42 +365,16 @@ unsafe impl Send for FrequencyCounter {}
 
 impl FrequencyCounter {
     fn open() -> Option<Self> {
-        unsafe {
-            let mut query = PDH_HQUERY::default();
-            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
-                return None;
-            }
-            let mut counter = PDH_HCOUNTER::default();
-            if PdhAddEnglishCounterW(query, w!("\\Processor Information(_Total)\\% Processor Performance"), 0, &mut counter)
-                != 0
-            {
-                PdhCloseQuery(query);
-                return None;
-            }
-            // 需要两次收集才有数值，先收一次作为基线。
-            PdhCollectQueryData(query);
-            Some(Self { query, counter })
-        }
+        let mut query = Query::open().ok()?;
+        let counter = query.counter(r"\Processor Information(_Total)\% Processor Performance").ok()?;
+        // 需要两次收集才有数值，先收一次作为基线。
+        let _ = query.collect();
+        Some(Self { query, counter })
     }
 
     fn read(&mut self) -> Option<f64> {
-        unsafe {
-            if PdhCollectQueryData(self.query) != 0 {
-                return None;
-            }
-            let mut v = PDH_FMT_COUNTERVALUE::default();
-            (PdhGetFormattedCounterValue(self.counter, PDH_FMT_DOUBLE, None, &mut v) == 0)
-                .then(|| v.Anonymous.doubleValue)
-                .filter(|p| *p > 0.0)
-        }
-    }
-}
-
-impl Drop for FrequencyCounter {
-    fn drop(&mut self) {
-        unsafe {
-            PdhCloseQuery(self.query);
-        }
+        self.query.collect().ok()?;
+        counter_value(self.counter).filter(|p| *p > 0.0)
     }
 }
 

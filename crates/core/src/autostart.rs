@@ -14,6 +14,7 @@ use windows::core::PCWSTR;
 
 use crate::error::SystemError;
 use crate::taskmgr::{TEST_KEY_PREFIX, debugger_exe, same_path};
+use crate::win::wide;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
@@ -122,7 +123,7 @@ impl AutostartKey {
     /// 开启：写入 `"<exe>" --autostart`，并清掉系统里的禁用标记（用户在这里明确要开启）。关闭：删除两处的值。
     pub fn set(&self, exe: &Path, on: bool) -> Result<()> {
         if on {
-            let value = wide(&format!("\"{}\" {AUTOSTART_ARG}", exe.display()));
+            let value = wide(format!("\"{}\" {AUTOSTART_ARG}", exe.display()));
             let (key, name) = (wide(&self.run), wide(VALUE_NAME));
             // SAFETY: 所有指针在调用期间有效；数据长度按字节计算，含结尾的 0。
             check(unsafe {
@@ -140,10 +141,6 @@ impl AutostartKey {
         }
         delete(&self.approved)
     }
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 fn check(e: WIN32_ERROR) -> Result<()> {

@@ -1,6 +1,7 @@
 //! 登录启动项。仅由启动项页按需调用，状态与 Explorer 的 StartupApproved 共用。
 use crate::elevate::{self, ComScope, STARTUP_CODES, hex, unhex};
 use crate::error::{ElevationError, SystemError};
+use crate::win::wide;
 use std::{io, path::PathBuf};
 use windows::{
     Win32::{
@@ -185,9 +186,6 @@ impl Entry {
     }
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
 fn check(e: WIN32_ERROR) -> Result<()> {
     if e == ERROR_SUCCESS {
         Ok(())

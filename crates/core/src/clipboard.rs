@@ -6,6 +6,8 @@ use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 
+use crate::win::wide;
+
 /// `CF_UNICODETEXT`
 const CF_UNICODETEXT: u32 = 13;
 
@@ -35,7 +37,7 @@ impl Drop for Open {
 
 /// 把文本放入剪贴板（替换原有内容）。成功返回 `true`。
 pub fn set_clipboard_text(text: &str) -> bool {
-    let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let units = wide(text);
     let bytes = units.len() * 2;
     let Some(_open) = Open::acquire() else { return false };
     unsafe {

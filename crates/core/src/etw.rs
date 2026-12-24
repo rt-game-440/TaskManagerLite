@@ -10,7 +10,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, FILETIME};
+use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, FILETIME};
 use windows::Win32::System::Diagnostics::Debug::{EXCEPTION_POINTERS, SetUnhandledExceptionFilter};
 use windows::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_FLAG_DISK_IO,
@@ -29,6 +29,7 @@ use windows::core::{HSTRING, PCWSTR, PWSTR};
 use crate::control::{create_time, is_elevated, open};
 use crate::diskio::{DISK_IO_GUID, DiskAggregator, Event, TCP_IP_GUID, THREAD_GUID, UDP_IP_GUID, Window, parse};
 use crate::system::filetime;
+use crate::win::{OwnedHandle, wide};
 
 /// 会话名前缀。完整名称：`TaskManagerLite-DiskIo-<PID>-<创建时间十六进制>-<序号>`。
 const SESSION_PREFIX: &str = "TaskManagerLite-DiskIo-";
@@ -213,7 +214,7 @@ struct StopCtx {
 impl StopCtx {
     fn arm(name: &str) -> &'static StopCtx {
         let props: &'static mut Props = Box::leak(Box::new(Props::new(1024, 1024)));
-        let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+        let name = wide(name);
         Box::leak(Box::new(StopCtx { props: props.ptr(), name, armed: AtomicBool::new(true) }))
     }
 
@@ -394,7 +395,7 @@ fn run_session(shared: &Arc<Shared>, name: &str) {
         return;
     }
 
-    let mut logger: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let mut logger = wide(name);
     let mut log = EVENT_TRACE_LOGFILEW { LoggerName: PWSTR(logger.as_mut_ptr()), Context: Arc::as_ptr(shared) as *mut c_void, ..Default::default() };
     log.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
     log.Anonymous2.EventRecordCallback = Some(on_event);
@@ -417,8 +418,8 @@ fn run_session(shared: &Arc<Shared>, name: &str) {
 /// 向系统查询线程所属进程（线程表里没有的线程，例如启动前的枚举事件丢失时）。
 fn pid_of_thread(tid: u32) -> Option<u32> {
     let h = unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, tid) }.ok()?;
-    let pid = unsafe { GetProcessIdOfThread(h) };
-    let _ = unsafe { CloseHandle(h) };
+    let h = OwnedHandle::from_raw(h);
+    let pid = unsafe { GetProcessIdOfThread(h.raw()) };
     (pid != 0).then_some(pid)
 }
 

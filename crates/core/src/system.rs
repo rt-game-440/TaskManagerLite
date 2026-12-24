@@ -1,12 +1,10 @@
 //! 系统级指标：CPU、内存、磁盘、网络。
 
 use windows::Win32::Foundation::FILETIME;
-use windows::Win32::System::Performance::{
-    PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery,
-    PdhCollectQueryData, PdhGetFormattedCounterValue, PdhOpenQueryW,
-};
+use windows::Win32::System::Performance::PDH_HCOUNTER;
 use windows::Win32::System::Threading::GetSystemTimes;
-use windows::core::{PCWSTR, w};
+
+use crate::pdh::{Query, counter_value};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SystemMetrics {
@@ -45,7 +43,7 @@ pub(crate) fn cpu_times() -> CpuTimes {
 
 /// 通过 PDH 英文计数器读取磁盘活动（中文系统上本地化计数器名不同，必须用英文接口）。
 pub(crate) struct DiskCounters {
-    query: PDH_HQUERY,
+    query: Query,
     idle: PDH_HCOUNTER,
     read: PDH_HCOUNTER,
     write: PDH_HCOUNTER,
@@ -56,48 +54,20 @@ unsafe impl Send for DiskCounters {}
 
 impl DiskCounters {
     pub fn open() -> Option<Self> {
-        unsafe {
-            let mut query = PDH_HQUERY::default();
-            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
-                return None;
-            }
-            let add = |path: PCWSTR| {
-                let mut c = PDH_HCOUNTER::default();
-                (PdhAddEnglishCounterW(query, path, 0, &mut c) == 0).then_some(c)
-            };
-            let counters = (
-                add(w!("\\PhysicalDisk(_Total)\\% Idle Time")),
-                add(w!("\\PhysicalDisk(_Total)\\Disk Read Bytes/sec")),
-                add(w!("\\PhysicalDisk(_Total)\\Disk Write Bytes/sec")),
-            );
-            let (Some(idle), Some(read), Some(write)) = counters else {
-                PdhCloseQuery(query);
-                return None;
-            };
-            // 速率类计数器需要两次收集，先收一次作为基线。
-            PdhCollectQueryData(query);
-            Some(Self { query, idle, read, write })
-        }
+        let mut query = Query::open().ok()?;
+        let idle = query.counter(r"\PhysicalDisk(_Total)\% Idle Time").ok()?;
+        let read = query.counter(r"\PhysicalDisk(_Total)\Disk Read Bytes/sec").ok()?;
+        let write = query.counter(r"\PhysicalDisk(_Total)\Disk Write Bytes/sec").ok()?;
+        // 速率类计数器需要两次收集，先收一次作为基线。
+        let _ = query.collect();
+        Some(Self { query, idle, read, write })
     }
 
     /// 返回 (活动时间 %, 读 B/s, 写 B/s)。
     pub fn read(&mut self) -> (f32, f64, f64) {
-        unsafe {
-            PdhCollectQueryData(self.query);
-            let value = |c: PDH_HCOUNTER| {
-                let mut v = PDH_FMT_COUNTERVALUE::default();
-                if PdhGetFormattedCounterValue(c, PDH_FMT_DOUBLE, None, &mut v) == 0 { v.Anonymous.doubleValue } else { 0.0 }
-            };
-            let idle = value(self.idle).clamp(0.0, 100.0);
-            ((100.0 - idle) as f32, value(self.read), value(self.write))
-        }
-    }
-}
-
-impl Drop for DiskCounters {
-    fn drop(&mut self) {
-        unsafe {
-            PdhCloseQuery(self.query);
-        }
+        let _ = self.query.collect();
+        let value = |c: PDH_HCOUNTER| counter_value(c).unwrap_or(0.0);
+        let idle = value(self.idle).clamp(0.0, 100.0);
+        ((100.0 - idle) as f32, value(self.read), value(self.write))
     }
 }

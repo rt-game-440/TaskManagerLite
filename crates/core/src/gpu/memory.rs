@@ -1,5 +1,6 @@
 //! 显存明细只读当前显卡。计数器按进程计入共享资源，不能求和替代整卡读数。
-use super::{Query, counter_rows, identity, split_pid};
+use super::{identity, split_pid};
+use crate::pdh::{Query, counter_rows};
 use crate::{Process, ProcessKey};
 use std::collections::HashMap;
 use windows::Win32::System::Performance::PDH_HCOUNTER;
