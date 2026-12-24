@@ -240,7 +240,7 @@ impl ResourceSet {
         self.gpu_memory.get(&gpu.id).map(|h| h.iter().enumerate().map(|(index,h)| {
             let total = if index == 0 { gpu.dedicated_total } else { gpu.shared_total };
             let scale = if total > 0 { total as f64 } else { h.max_in(now, window).max(1.0) };
-            let label = if total > 0 { crate::format::gigabytes(total) } else { tr("容量不可用").into() };
+            let label = if total > 0 { crate::format::gpu_memory_size(total) } else { tr("容量不可用").into() };
             let (line, area) = h.paths(now, scale, size, window);
             (line, label, area)
         }).collect()).unwrap_or_default()

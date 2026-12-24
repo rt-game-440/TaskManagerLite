@@ -572,7 +572,7 @@ const STEPS: &[Step] = &[
 ];
 
 /// 在 (x, y) 处单击左键。
-fn click(ui: &AppWindow, x: f32, y: f32) {
+pub(crate) fn click(ui: &AppWindow, x: f32, y: f32) {
     let at = LogicalPosition::new(x, y);
     let w = ui.window();
     w.dispatch_event(WindowEvent::PointerMoved { position: at });
@@ -698,7 +698,7 @@ fn group_boundary(ui: &AppWindow) -> usize {
 }
 
 /// 向窗口发送一次按键。
-fn press(ui: &impl ComponentHandle, key: Key) {
+pub(crate) fn press(ui: &impl ComponentHandle, key: Key) {
     let w = ui.window();
     let text: slint::SharedString = key.into();
     w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });

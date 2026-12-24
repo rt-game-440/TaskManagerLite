@@ -47,7 +47,7 @@ pub use control::{EndError, end_process, is_elevated, relaunch_elevated};
 pub use cpu::{CpuInfo, CpuSample, read_cpu_info};
 pub use details::{Arch, Counters, DetailColumn, StaticInfo, StaticReader, local_time_text};
 mod gpu;
-pub use gpu::{ActiveGpu, Gpu};
+pub use gpu::{ActiveGpu, Gpu, GpuMemoryEntry, GpuMemoryError, GpuMemoryRequest, GpuMemorySample};
 pub use dump::{DumpError, DumpKind, can_dump as can_dump_process, estimate_full_size as dump_size_estimate, write_dump};
 pub use end_tree::{EndTreeOutcome, EndTreePlan, EndTreeReport, TreeChange};
 pub use disks::{DiskVolume, MediaType, PhysicalDisk};

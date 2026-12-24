@@ -256,6 +256,7 @@ impl Controller {
             }
         });
         mini.window().set_position(PhysicalPosition::new(pos.0, pos.1));
+        ui.invoke_close_gpu_memory();
         self.state.borrow_mut().mini = true;
         self.sampler.send(Command::Mini(true));
         if !show {

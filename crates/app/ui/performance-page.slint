@@ -1,5 +1,6 @@
 import { Button, Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+import { TipBox } from "controls.slint";
 import { GraphHover, Resource, ResourceKind, ResourceTint } from "types.slint";
 import { MemoryDetail, MemoryView } from "memory-detail.slint";
 import { CpuCoreGrid, CpuData, CpuDetail, CpuModeSwitch, Segment } from "cpu-detail.slint";
@@ -202,6 +203,7 @@ export component PerformancePage inherits Rectangle {
     in property <string> selected-resource;
     in property <int> selected-index;
     callback resource-selected(string);
+    callback show-gpu-memory();
     // 曲线时间窗口的下标（0 60 秒，1 5 分钟，2 10 分钟，3 1 小时）；选择后由 Rust 保存并回写。
     in property <int> window-index;
     callback window-selected(int);
@@ -231,6 +233,9 @@ export component PerformancePage inherits Rectangle {
     property <color> tint: Theme.resource-tint(root.data.tint);
     // CPU 页切换到“逻辑处理器”视图时，整体曲线被网格盖住。
     property <bool> core-grid: root.data.kind == ResourceKind.cpu && CpuData.per-core;
+    in property <bool> short-window;
+    property <bool> compact-gpu: root.data.kind == ResourceKind.gpu && root.short-window;
+    property <bool> narrow-gpu: root.data.kind == ResourceKind.gpu && root.width - root.sidebar-actual < 570px;
 
     // 左栏宽度（#97）：拖动左栏与详情之间的分隔条调整，双击恢复默认；由 Rust 读写设置。
     // 实际宽度再按页面宽度收紧，保证详情区至少留 420px（窗口最窄时退到最小宽度 180px）。
@@ -307,8 +312,8 @@ export component PerformancePage inherits Rectangle {
             border-color: Theme.divider;
 
             VerticalLayout {
-                padding: 20px;
-                spacing: 10px;
+                padding: root.compact-gpu ? 8px : 20px;
+                spacing: root.compact-gpu ? 4px : 10px;
 
                 HorizontalLayout {
                     Text {
@@ -319,13 +324,24 @@ export component PerformancePage inherits Rectangle {
                         vertical-alignment: bottom;
                     }
 
-                    Text {
+                    if root.data.kind == ResourceKind.gpu: Rectangle { width: 10px; }
+                    model-name := Text {
                         horizontal-stretch: 1;
                         text: root.data.kind == ResourceKind.network ? root.data.adapter-description : root.data.detail;
                         overflow: elide;
                         horizontal-alignment: right;
                         vertical-alignment: bottom;
                         color: Theme.subtle-text;
+                        if root.data.kind == ResourceKind.gpu && model-name.preferred-width > model-name.width: Tooltip {
+                            TipBox { text: root.data.detail; }
+                        }
+                    }
+                    if root.data.kind == ResourceKind.gpu: HorizontalLayout {
+                        padding-left: 12px;
+                        Button {
+                            text: @tr("显存明细");
+                            clicked => { root.show-gpu-memory(); }
+                        }
                     }
                 }
 
@@ -352,7 +368,7 @@ export component PerformancePage inherits Rectangle {
 
                 Rectangle {
                     vertical-stretch: 1;
-                    min-height: 80px;
+                    min-height: root.compact-gpu ? 48px : 80px;
                     border-width: root.core-grid ? 0px : 1px;
                     border-color: root.tint.with-alpha(0.55);
                     detail-graph := Graph {
@@ -416,6 +432,7 @@ export component PerformancePage inherits Rectangle {
                 }
 
                 if root.data.kind == ResourceKind.gpu: VerticalLayout {
+                    height: 172px;
                     spacing: 4px;
                     for line[i] in root.data.gpu-lines: VerticalLayout {
                         Text {
@@ -452,8 +469,8 @@ export component PerformancePage inherits Rectangle {
                 if root.data.kind == ResourceKind.cpu: CpuDetail { }
 
                 if root.data.kind != ResourceKind.memory && root.data.kind != ResourceKind.cpu: HorizontalLayout {
-                    padding-top: 8px;
-                    spacing: 20px;
+                    padding-top: root.compact-gpu ? 0px : 8px;
+                    spacing: root.narrow-gpu ? 12px : 20px;
                     alignment: start;
                     for value[i] in root.data.stats: VerticalLayout {
                         spacing: 2px;
@@ -465,7 +482,7 @@ export component PerformancePage inherits Rectangle {
 
                         Text {
                             text: value;
-                            font-size: 18px;
+                            font-size: root.narrow-gpu ? 14px : 18px;
                             font-weight: 600;
                             color: Palette.foreground;
                         }

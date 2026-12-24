@@ -26,6 +26,8 @@ pub enum Command {
     Gpu(bool),
     /// 是否记录进程当前有负载的显卡。
     ActiveGpus(bool),
+    /// 仅为显存明细弹层读取所选显卡的进程显存。
+    GpuMemory(Option<tml_core::GpuMemoryRequest>),
     /// 是否按进程读取效率模式状态（仅进程列表显示了“效率模式”列时需要，#68）。
     Eco(bool),
     /// 是否（节流地）枚举服务并按 PID 填入进程（仅进程列表显示了“服务”列时需要，#85）。
@@ -161,7 +163,10 @@ pub fn spawn(
                     },
                 };
                 match cmd {
-                    Command::Wake => forced = true,
+                    Command::Wake => {
+                        sampler.retry_gpu_memory();
+                        forced = true;
+                    }
                     Command::Interval(d) => schedule.interval = d,
                     Command::Visible(v) => schedule.visible = v,
                     Command::Background(on) => schedule.background = on,
@@ -175,6 +180,11 @@ pub fn spawn(
                     Command::ActiveGpus(on) => {
                         sampler.track_active_gpus(on);
                         forced = on;
+                    }
+                    Command::GpuMemory(request) => {
+                        // 与 F5 区分，打开弹层不打破用户暂停。
+                        forced = request.is_some() && schedule.regular() == Plan::Full;
+                        sampler.track_gpu_memory(request);
                     }
                     Command::Eco(on) => {
                         sampler.track_eco_mode(on);

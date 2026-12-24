@@ -5,6 +5,10 @@ use windows::core::PCWSTR;
 use windows::Win32::System::Performance::*;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
 
+mod memory;
+pub use memory::{GpuMemoryEntry, GpuMemoryError, GpuMemoryRequest, GpuMemorySample};
+pub(crate) use memory::MemoryProbe;
+
 #[derive(Clone, Debug, Default)]
 pub struct Gpu {
     pub id: String,
@@ -67,35 +71,77 @@ fn identity(name: &str) -> Option<(&str, &str)> {
     Some((luid, &rest[..end]))
 }
 
+/// 整卡和按需明细各持有一份查询，明细的启停不影响引擎的差分基线。
+struct Query(PDH_HQUERY);
+impl Drop for Query {
+    fn drop(&mut self) { unsafe { PdhCloseQuery(self.0); } }
+}
+
+impl Query {
+    fn open() -> Result<Self, u32> {
+        let mut query = PDH_HQUERY::default();
+        let status = unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) };
+        if status != 0 { return Err(status); }
+        Ok(Self(query))
+    }
+
+    fn counter(&self, path: &str) -> Result<PDH_HCOUNTER, u32> {
+        let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+        let mut counter = PDH_HCOUNTER::default();
+        let status = unsafe { PdhAddEnglishCounterW(self.0, PCWSTR(wide.as_ptr()), 0, &mut counter) };
+        if status != 0 { return Err(status); }
+        Ok(counter)
+    }
+
+    fn collect(&mut self) -> Result<(), u32> {
+        let status = unsafe { PdhCollectQueryData(self.0) };
+        if status != 0 { return Err(status); }
+        Ok(())
+    }
+}
+
+fn counter_rows(counter: PDH_HCOUNTER) -> Result<Vec<(String, f64)>, u32> {
+    unsafe {
+        let (mut bytes, mut count) = (0, 0);
+        let status = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None);
+        if status != PDH_MORE_DATA && status != 0 { return Err(status); }
+        if bytes == 0 { return Ok(Vec::new()); }
+        let mut buf = vec![0u64; (bytes as usize).div_ceil(8)];
+        let status = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, Some(buf.as_mut_ptr().cast()));
+        if status != 0 { return Err(status); }
+        let items = std::slice::from_raw_parts(buf.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(), count as usize);
+        let rows: Vec<_> = items.iter().filter_map(|v| {
+            if v.FmtValue.CStatus > 1 { return None; }
+            let value = v.FmtValue.Anonymous.doubleValue;
+            (value.is_finite() && value >= 0.0).then(|| v.szName.to_string().ok().map(|n| (n, value))).flatten()
+        }).collect();
+        if rows.is_empty() && !items.is_empty() {
+            let code = items[0].FmtValue.CStatus;
+            return Err(if code > 1 { code } else { PDH_INVALID_DATA });
+        }
+        Ok(rows)
+    }
+}
+
 pub(crate) struct GpuProbe {
-    query: PDH_HQUERY,
+    query: Query,
     counters: [PDH_HCOUNTER; 3],
     ready: bool,
     adapters: Vec<Gpu>,
     refreshed: std::time::Instant,
 }
 unsafe impl Send for GpuProbe {}
-impl Drop for GpuProbe {
-    fn drop(&mut self) { unsafe { PdhCloseQuery(self.query); } }
-}
 impl GpuProbe {
     pub fn open() -> Option<Self> {
-        unsafe {
-            let mut query = PDH_HQUERY::default();
-            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 { return None; }
-            let mut this = Self { query, counters: Default::default(), ready: false,
-                adapters: adapters().unwrap_or_default(), refreshed: std::time::Instant::now() };
-            for (c, path) in this.counters.iter_mut().zip([
-                r"\GPU Engine(*)\Utilization Percentage",
-                r"\GPU Adapter Memory(*)\Dedicated Usage",
-                r"\GPU Adapter Memory(*)\Shared Usage",
-            ]) {
-                let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
-                if PdhAddEnglishCounterW(query, PCWSTR(wide.as_ptr()), 0, c) != 0 { return None; }
-            }
-            PdhCollectQueryData(query);
-            Some(this)
-        }
+        let mut query = Query::open().ok()?;
+        let counters = [
+            query.counter(r"\GPU Engine(*)\Utilization Percentage").ok()?,
+            query.counter(r"\GPU Adapter Memory(*)\Dedicated Usage").ok()?,
+            query.counter(r"\GPU Adapter Memory(*)\Shared Usage").ok()?,
+        ];
+        let _ = query.collect();
+        Some(Self { query, counters, ready: false, adapters: adapters().unwrap_or_default(),
+            refreshed: std::time::Instant::now() })
     }
     /// 两个进程列按需共享同一次 GPU Engine 读取。只采系统指标时传空切片。
     pub fn sample(&mut self, processes: &mut [crate::Process], usage: bool, active: bool) -> Vec<Gpu> {
@@ -103,28 +149,14 @@ impl GpuProbe {
             if let Some(adapters) = adapters() { self.adapters = adapters; }
             self.refreshed = std::time::Instant::now();
         }
-        unsafe {
-            if PdhCollectQueryData(self.query) != 0 { return vec![]; }
-            let ready = std::mem::replace(&mut self.ready, true);
-            let arrays: Vec<_> = self.counters.iter().map(|c| {
-                let (mut bytes, mut count) = (0, 0);
-                PdhGetFormattedCounterArrayW(*c, PDH_FMT_DOUBLE, &mut bytes, &mut count, None);
-                if bytes == 0 { return vec![]; }
-                let mut buf = vec![0u64; (bytes as usize).div_ceil(8)];
-                if PdhGetFormattedCounterArrayW(*c, PDH_FMT_DOUBLE, &mut bytes, &mut count, Some(buf.as_mut_ptr().cast())) != 0 { return vec![]; }
-                std::slice::from_raw_parts(buf.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(), count as usize)
-                    .iter().filter_map(|v| {
-                        let value = v.FmtValue.Anonymous.doubleValue;
-                        (v.FmtValue.CStatus <= 1 && value.is_finite() && value >= 0.0)
-                            .then(|| v.szName.to_string().ok().map(|n| (n, value))).flatten()
-                    }).collect()
-            }).collect();
-            let mut gpus = attach_readings(&self.adapters, aggregate(&arrays, ready));
-            if ready && !processes.is_empty() {
-                apply_process_readings(processes, &mut gpus, &arrays[0], usage, active);
-            }
-            gpus
+        if self.query.collect().is_err() { return vec![]; }
+        let ready = std::mem::replace(&mut self.ready, true);
+        let arrays = self.counters.map(|c| counter_rows(c).unwrap_or_default());
+        let mut gpus = attach_readings(&self.adapters, aggregate(&arrays, ready));
+        if ready && !processes.is_empty() {
+            apply_process_readings(processes, &mut gpus, &arrays[0], usage, active);
         }
+        gpus
     }
 }
 
@@ -356,6 +388,52 @@ mod tests {
             disk_rate: 0.0, gpu_usage: Some(99.0), active_gpus: None, net_rate: None, exited: false,
             eco_mode: None, services: None, critical: false, counters: Default::default(), info: None,
         }
+    }
+
+    #[test]
+    fn gpu_memory_matches_device_and_process_without_engine_activity() {
+        let mut processes = [process(7), process(8), process(9), process(10)];
+        for p in &mut processes { p.gpu_usage = None; }
+        processes[2].exited = true;
+        let dedicated = rows(&[
+            ("pid_7_luid_0x0_0xaa_phys_0", 100.0),
+            ("pid_7_luid_0x0_0xbb_phys_0", 900.0),
+            ("pid_7_luid_0x0_0xaa_phys_1", 800.0),
+            ("pid_8_luid_0x0_0xaa_phys_0", 0.0),
+            ("pid_9_luid_0x0_0xaa_phys_0", 500.0),
+            ("pid_10_luid_0x0_0xaa_phys_0", 0.0),
+            ("pid_11_luid_0x0_0xaa_phys_0", 500.0),
+            ("invalid", 500.0),
+        ]);
+        let shared = rows(&[
+            ("pid_7_luid_0x0_0xaa_phys_0", 50.0),
+            ("pid_8_luid_0x0_0xaa_phys_0", 75.0),
+            ("pid_10_luid_0x0_0xaa_phys_0", 0.0),
+        ]);
+        let mut entries = Vec::new();
+        assert_eq!(memory::aggregate("gpu:luid_0x0_0xAA:0", &processes, Ok(dedicated.clone()), Ok(shared), &mut entries), None);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].total(), Some(150));
+        assert_eq!(entries[1].dedicated, Some(0));
+        assert_eq!(entries[1].total(), Some(75));
+        processes[0].key.create_time += 1;
+        entries.clear();
+        let error = memory::aggregate("gpu:luid_0x0_0xbb:0", &processes, Ok(dedicated), Err(123), &mut entries);
+        assert_eq!(error, Some(GpuMemoryError::Counters { dedicated: None, shared: Some(123) }));
+        assert_eq!(entries, [GpuMemoryEntry { key: processes[0].key, dedicated: Some(900), shared: None }]);
+        assert_eq!(entries[0].total(), None);
+    }
+
+    #[test]
+    fn gpu_memory_distinguishes_idle_and_missing_counters() {
+        let id = "gpu:luid_a:0";
+        let p = [process(1)];
+        let idle = rows(&[("pid_1_luid_a_phys_0", 0.0)]);
+        let mut entries = Vec::new();
+        assert_eq!(memory::aggregate(id, &p, Ok(idle.clone()), Ok(idle), &mut entries), None);
+        assert_eq!(memory::aggregate(id, &p, Ok(vec![]), Ok(vec![]), &mut entries), Some(GpuMemoryError::NoReadings));
+        assert!(memory::aggregate(id, &p, Err(8), Err(9), &mut entries).is_some());
+        assert!(entries.is_empty());
     }
 
     #[test]

@@ -1,0 +1,250 @@
+import { Button, ListView, Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { ResourceTint } from "types.slint";
+import { TipBox } from "controls.slint";
+import { HeaderCell } from "process-page.slint";
+
+export struct GpuMemoryRow {
+    icon: image, name: string, pid: string,
+    dedicated: string, shared: string, total: string,
+    dedicated-high: bool, shared-high: bool,
+}
+
+export global GpuMemoryData {
+    in property <bool> open;
+    in property <string> title;
+    in property <string> dedicated;
+    in property <string> shared;
+    in property <float> dedicated-ratio;
+    in property <float> shared-ratio;
+    in property <[GpuMemoryRow]> rows;
+    in property <bool> loading;
+    in property <bool> unavailable;
+    in property <int> sort-key;
+    in property <bool> descending;
+    callback show();
+    callback close();
+    callback sort(int);
+}
+
+component Meter inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <float> ratio;
+    height: 58px;
+    spacing: 6px;
+    HorizontalLayout {
+        Text { text: root.label; font-size: 12px; color: Theme.subtle-text; horizontal-stretch: 1; }
+        Text { text: root.ratio < 0 ? "—" : round(root.ratio * 100) + "%"; color: Theme.subtle-text; font-size: 12px; }
+    }
+    Text { text: root.value; font-size: 17px; font-weight: 600; color: Palette.foreground; }
+    Rectangle {
+        height: 5px;
+        border-radius: 2.5px;
+        background: Theme.divider;
+        Rectangle {
+            x: 0px;
+            width: parent.width * max(0, min(1, root.ratio));
+            border-radius: 2.5px;
+            background: Theme.resource-tint(ResourceTint.gpu);
+        }
+    }
+}
+
+component SortHeader inherits HeaderCell {
+    in property <int> column;
+    active: GpuMemoryData.sort-key == root.column;
+    descending: GpuMemoryData.descending;
+    resizable: false;
+    clicked => { GpuMemoryData.sort(root.column); }
+}
+
+component MemoryHeader inherits SortHeader {
+    in property <string> label;
+    in property <string> short-label;
+    full := Text { visible: false; text: root.label; font-size: 12px; font-weight: 600; }
+    // HeaderCell 两侧留白及排序箭头共占 34px，英文长标题优先使用短写。
+    text: full.preferred-width <= self.width - 34px ? root.label : root.short-label;
+}
+
+component Amount inherits Rectangle {
+    in property <string> text;
+    in property <bool> high;
+    if root.high: Tooltip {
+        TipBox { text: @tr("读数异常。Windows 报告的进程用量明显高于整卡用量，已保留原始读数。"); }
+    }
+    Text {
+        x: 2px;
+        width: parent.width - 26px;
+        height: 100%;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        color: root.high ? Theme.paused-text : Palette.foreground;
+        font-size: 13px;
+        text: (root.high ? "! " : "") + root.text;
+        overflow: elide;
+    }
+}
+
+export component GpuMemoryDialog inherits Rectangle {
+    in property <bool> paused;
+    callback dismiss();
+    callback refresh();
+    callback toggle-pause();
+    background: #00000066;
+    // 卡片内的空白区域也拦截点击，不传到遮罩或下层页面。
+    scope := FocusScope {
+        TouchArea { clicked => { root.dismiss(); } }
+        key-pressed(event) => {
+            if event.text == Key.Escape { root.dismiss(); return accept; }
+            if event.text == Key.F5 {
+                if !event.repeat { root.refresh(); }
+                return accept;
+            }
+            reject
+        }
+        card := Rectangle {
+            width: min(864px, parent.width - 48px);
+            height: min(600px, parent.height - 48px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface-raised;
+            border-color: Theme.popup-border;
+            border-width: 1px;
+            border-radius: 10px;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000050;
+            TouchArea { }
+
+            VerticalLayout {
+                padding-top: 16px;
+                padding-bottom: 14px;
+                spacing: 14px;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 12px;
+                    Text {
+                        text: @tr("显存明细");
+                        color: Palette.foreground;
+                        font-size: 19px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    title := Text {
+                        text: GpuMemoryData.title;
+                        color: Theme.subtle-text;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        if title.preferred-width > title.width: Tooltip {
+                            TipBox { text: GpuMemoryData.title; }
+                        }
+                    }
+                    Button {
+                        text: root.paused ? @tr("继续刷新") : @tr("暂停刷新");
+                        clicked => { root.toggle-pause(); }
+                    }
+                    Button { text: @tr("关闭"); clicked => { root.dismiss(); } }
+                }
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 28px;
+                    height: 58px;
+                    Meter {
+                        label: @tr("专用显存");
+                        width: (card.width - 68px) / 2;
+                        value: GpuMemoryData.dedicated;
+                        ratio: GpuMemoryData.dedicated-ratio;
+                        horizontal-stretch: 1;
+                    }
+                    Meter {
+                        label: @tr("共享显存");
+                        width: (card.width - 68px) / 2;
+                        value: GpuMemoryData.shared;
+                        ratio: GpuMemoryData.shared-ratio;
+                        horizontal-stretch: 1;
+                    }
+                }
+                area := Rectangle {
+                    background: Theme.surface;
+                    vertical-stretch: 1;
+                    property <length> amount-width: min(152px, self.width * 0.182);
+                    property <length> pid-width: 82px;
+                    VerticalLayout {
+                        spacing: 0px;
+                        Rectangle {
+                            height: 34px;
+                            background: Theme.hover;
+                            HorizontalLayout {
+                                width: list.visible-width;
+                                padding-left: 10px;
+                                spacing: 0px;
+                                SortHeader { text: @tr("进程名"); column: 0; align: left; horizontal-stretch: 1; }
+                                SortHeader { text: "PID"; column: 1; width: area.pid-width; }
+                                MemoryHeader { label: @tr("专用显存"); short-label: @tr("专用"); column: 2; width: area.amount-width; }
+                                MemoryHeader { label: @tr("共享显存"); short-label: @tr("共享"); column: 3; width: area.amount-width; }
+                                SortHeader { text: @tr("合计"); column: 4; width: area.amount-width; }
+                            }
+                        }
+                        list := ListView {
+                            vertical-stretch: 1;
+                            content-width: self.visible-width;
+                            for row in GpuMemoryData.rows: Rectangle {
+                                height: Theme.row-height;
+                                background: touch.has-hover ? Theme.hover : transparent;
+                                touch := TouchArea { }
+                                HorizontalLayout {
+                                    padding-left: 20px;
+                                    spacing: 0px;
+                                    Image { width: 16px; height: 16px; y: (parent.height - self.height)/2; source: row.icon; image-fit: contain; }
+                                    Rectangle { width: 8px; }
+                                    name := Text {
+                                        horizontal-stretch: 1;
+                                        text: row.name;
+                                        vertical-alignment: center;
+                                        color: Palette.foreground;
+                                        overflow: elide;
+                                        if name.preferred-width > name.width: Tooltip { TipBox { text: row.name; } }
+                                    }
+                                    Amount { text: row.pid; width: area.pid-width; }
+                                    Amount { text: row.dedicated; width: area.amount-width; high: row.dedicated-high; }
+                                    Amount { text: row.shared; width: area.amount-width; high: row.shared-high; }
+                                    Amount { text: row.total; width: area.amount-width; high: row.total != "—" && (row.dedicated-high || row.shared-high); }
+                                }
+                            }
+                        }
+                    }
+                    if GpuMemoryData.rows.length == 0: Text {
+                        y: 34px;
+                        height: parent.height - 34px;
+                        text: GpuMemoryData.loading ? (root.paused ? @tr("已暂停刷新，按 F5 读取显存明细") : @tr("正在读取显存明细…"))
+                            : GpuMemoryData.unavailable ? @tr("无法读取进程显存，按 F5 重试") : @tr("当前没有进程占用此 GPU 的显存");
+                        color: Theme.subtle-text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 12px;
+                    Text {
+                        text: @tr("共享资源可能被多个进程重复计入，各进程合计可能与整卡用量不同。");
+                        font-size: 12px;
+                        color: Theme.subtle-text;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                    }
+                    if root.paused: Text {
+                        text: @tr("已暂停刷新");
+                        color: Theme.paused-text;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

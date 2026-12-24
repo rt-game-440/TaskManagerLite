@@ -22,6 +22,7 @@ mod cpu;
 mod end_tree;
 mod export;
 mod graph_hover;
+mod gpu_memory;
 mod memory;
 mod mini;
 mod process_control;
@@ -92,6 +93,7 @@ pub struct Controller {
     end_tree: end_tree::TreeState,
     /// 性能曲线悬停提示的鼠标位置与显示状态（#81）。
     hover: graph_hover::HoverState,
+    gpu_memory: gpu_memory::GpuMemoryState,
     /// “设置亲和性”对话框当前针对的进程。
     affinity_target: RefCell<Option<ProcessKey>>,
     /// 效率模式的优先级联动记忆与待确认的批量操作（#68）。
@@ -338,6 +340,7 @@ impl Controller {
             export: Default::default(),
             end_tree: Default::default(),
             hover: Default::default(),
+            gpu_memory: Default::default(),
             affinity_target: RefCell::new(None),
             eco: Default::default(),
             suspend: Default::default(),
@@ -391,6 +394,7 @@ impl Controller {
         c.bind_startup(ui);
         c.bind_services(ui);
         c.bind_connections(ui);
+        c.bind_gpu_memory(ui);
         c.bind_run_task(ui);
         c.bind_process_control(ui);
         c.bind_suspend(ui);
@@ -437,6 +441,7 @@ impl Controller {
     /// 选中指定实例（界面点击，或启动时恢复上次选中的资源）。实例不存在时保持原选中项。
     pub fn select_resource(&self, id: &str) -> bool {
         let ok = self.state.borrow_mut().resources.select(id);
+        if ok { self.check_gpu_memory_target(); }
         let s = self.state.borrow();
         self.sync_selection(&s);
         if s.first_data {
@@ -631,6 +636,9 @@ impl Controller {
             s.paused = interval.is_none();
         }
         self.sampler.send(Command::Interval(interval));
+        if interval.is_none() {
+            self.pause_gpu_memory();
+        }
     }
 
     /// 记录最近一次的普通（非最大化、非最小化）窗口矩形，由定时器周期调用。
@@ -1048,6 +1056,7 @@ impl Controller {
             self.services_tick();
             self.connections_tick();
         }
+        self.gpu_memory_tick(sample.gpu_memory, fresh);
     }
 
     /// 同步图标缓存：显示缩放变化时按新尺寸重取；新进程交给后台解析路径；已退出的进程清出缓存。
@@ -1100,6 +1109,7 @@ impl Controller {
                 self.update_connection_icons();
             }
         }
+        self.update_gpu_memory_icons();
     }
 
     /// 刷新满足条件的进程所在行的图标。
@@ -1196,15 +1206,10 @@ impl Controller {
                     ),
                     ResourceKind::Gpu => {
                         let g = gpu.unwrap();
-                        let memory_ratio = |used: Option<f64>, total: u64| {
-                            let used = used.map(|v| format::gigabytes(v as u64)).unwrap_or_else(|| "—".into());
-                            if total > 0 { format!("{used} / {}", format::gigabytes(total)) }
-                            else { format!("{used} / —") }
-                        };
                         (100.0, g.usage.map(|v| format!("{v:.0}%")).unwrap_or_else(|| "—".into()), "100%".into(),
                          vec![g.usage.map(|v| format!("{v:.0}%")).unwrap_or_else(|| "—".into()),
-                              memory_ratio(g.dedicated, g.dedicated_total),
-                              memory_ratio(g.shared, g.shared_total)])
+                              format::memory_ratio(g.dedicated, g.dedicated_total),
+                              format::memory_ratio(g.shared, g.shared_total)])
                     }
                     ResourceKind::Network => {
                         let scale = format::nice_scale(history.max_in(now, window), 100.0 * 1024.0);
