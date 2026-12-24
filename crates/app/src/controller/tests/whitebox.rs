@@ -464,6 +464,10 @@ fn every_page_table_stops_at_minimum_and_survives_restart() {
     for i in [2, 5, 13] {
         cols.invoke_toggle_detail(i);
     }
+    // 窗口加宽后侧边栏从图标宽度过渡到展开，按真实时间推进；走完再拖，否则分隔线还没到计算出的位置。
+    ui.window().take_snapshot().unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    slint::platform::update_timers_and_animations();
     for (page, name) in [(Page::Processes, "process"), (Page::Startup, "startup"), (Page::Services, "services"), (Page::Connections, "connections")] {
         ui.set_page(page);
         ui.window().dispatch_event(WindowEvent::PointerExited);
