@@ -113,6 +113,8 @@ export component ColumnHeader inherits Cell {
     in property <bool> right;
     // 进程页的两行表头（#96）：`total` 为该列的整机占用（如“37%”），空串表示该列没有总量。
     in property <bool> two-line: false;
+    // 列标题的底色（进程页的整机占用）。
+    in property <color> fill: transparent;
     in property <string> total;
     callback clicked;
     // 右键按下：参数为指针的窗口坐标，由页面弹出列选择菜单。
@@ -128,7 +130,12 @@ export component ColumnHeader inherits Cell {
     property <length> pressed-at;
     property <bool> dragged;
 
-    tint: touch.has-hover ? Theme.hover : transparent;
+    tint: root.fill;
+    // 悬停高亮叠在底色上。
+    Rectangle {
+        background: touch.has-hover ? Theme.hover : transparent;
+    }
+
     touch := TouchArea {
         clicked => {
             if !root.dragged {

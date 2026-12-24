@@ -482,6 +482,16 @@ impl Controller {
         }
     }
 
+    /// 当前进程行详细信息单元格的底色档位，与 `detail_cells` 一一对应。
+    pub(super) fn detail_levels(s: &State, p: &tml_core::Process, totals: Option<&tml_core::Totals>) -> ModelRc<i32> {
+        if s.details.is_empty() {
+            return ModelRc::default();
+        }
+        ModelRc::new(VecModel::from(
+            s.details.iter().map(|d| crate::heat::detail(p, d.column, totals)).collect::<Vec<_>>(),
+        ))
+    }
+
     /// 当前进程行的详细信息单元格文字。
     pub(super) fn detail_cells(s: &State, p: &tml_core::Process, totals: Option<&tml_core::Totals>) -> ModelRc<SharedString> {
         if s.details.is_empty() {

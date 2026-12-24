@@ -5,9 +5,10 @@ export struct ProcRow {
     cpu: string,
     memory: string,
     disk: string,
-    cpu-heat: float,
-    memory-heat: float,
-    disk-heat: float,
+    // 资源占用底色档位（`Theme.heat-level`）。
+    cpu-level: int,
+    memory-level: int,
+    disk-level: int,
     depth: int,
     has-children: bool,
     expanded: bool,
@@ -20,6 +21,7 @@ export struct ProcRow {
     icon: image,
     // 显示中的“详细信息”列的单元格文字，与 Columns.extra 一一对应。
     extra: [string],
+    extra-levels: [int],
     // 多卡时悬停逐行展示，单元格和导出仍使用单行文字。
     active-gpus-tip: string,
 }

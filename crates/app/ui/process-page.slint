@@ -20,6 +20,12 @@ export global Columns {
     in-out property <string> total-disk;
     in-out property <string> total-gpu;
     in-out property <string> total-network;
+    // 各项整机占用的底色档位。
+    in-out property <int> level-cpu: -1;
+    in-out property <int> level-memory: -1;
+    in-out property <int> level-disk: -1;
+    in-out property <int> level-gpu: -1;
+    in-out property <int> level-network: -1;
     // PID 列是否显示（默认隐藏，表头右键菜单切换；由 Rust 从设置恢复与保存）。
     in-out property <bool> show-pid: false;
     // “详细信息”列（由 Rust 维护）：显示中的列、列选择菜单的选项（全部可选列）。
@@ -95,11 +101,11 @@ export global ProcessMenu {
     callback window-op(int);
 }
 
-// 资源列的单元格：底色随占用加深。
+// 资源列的单元格：底色随占用分档变化。
 component HeatCell inherits TableCell {
-    in property <float> heat;
+    in property <int> heat;
     right: true;
-    tint: Theme.heat.with-alpha(root.heat * (Theme.dark ? 0.32 : 0.42));
+    tint: Theme.heat-level(root.heat);
 }
 
 component ProcRowView inherits Rectangle {
@@ -481,11 +487,11 @@ component ProcRowView inherits Rectangle {
 
         if Columns.show-pid: TableCell { table: root.table; column: 1; z: self.level; backdrop: root.background; right: true; text: root.data.pid; }
 
-        HeatCell { table: root.table; column: 2; z: self.level; backdrop: root.background; text: root.data.cpu; heat: root.data.cpu-heat; }
+        HeatCell { table: root.table; column: 2; z: self.level; backdrop: root.background; text: root.data.cpu; heat: root.data.cpu-level; }
 
-        HeatCell { table: root.table; column: 3; z: self.level; backdrop: root.background; text: root.data.memory; heat: root.data.memory-heat; }
+        HeatCell { table: root.table; column: 3; z: self.level; backdrop: root.background; text: root.data.memory; heat: root.data.memory-level; }
 
-        HeatCell { table: root.table; column: 4; z: self.level; backdrop: root.background; text: root.data.disk; heat: root.data.disk-heat; }
+        HeatCell { table: root.table; column: 4; z: self.level; backdrop: root.background; text: root.data.disk; heat: root.data.disk-level; }
 
         for t[i] in root.data.extra: TableCell {
             table: root.table;
@@ -493,6 +499,7 @@ component ProcRowView inherits Rectangle {
             backdrop: root.background;
             text: t;
             right: Columns.extra[i].right;
+            tint: Theme.heat-level(root.data.extra-levels[i]);
             tip: !Columns.extra[i].active-gpus ? "" : root.data.active-gpus-tip != "" ? root.data.active-gpus-tip : t;
         }
     }
@@ -541,7 +548,9 @@ component ProcRowView inherits Rectangle {
 
 component ProcessHeader inherits ColumnHeader {
     in property <int> sort;
+    in property <int> heat: -1;
     two-line: true;
+    fill: Theme.heat-level(root.heat);
 }
 
 export component ProcessPage inherits Rectangle {
@@ -672,6 +681,7 @@ export component ProcessPage inherits Rectangle {
                     column: 2; z: self.level;
                     text: Columns.title-cpu;
                     total: Columns.total-cpu;
+                    heat: Columns.level-cpu;
                     right: true;
                     sort: 2;
                     table: root.table;
@@ -689,6 +699,7 @@ export component ProcessPage inherits Rectangle {
                     column: 3; z: self.level;
                     text: Columns.title-memory;
                     total: Columns.total-memory;
+                    heat: Columns.level-memory;
                     right: true;
                     sort: 3;
                     table: root.table;
@@ -706,6 +717,7 @@ export component ProcessPage inherits Rectangle {
                     column: 4; z: self.level;
                     text: Columns.title-disk;
                     total: Columns.total-disk;
+                    heat: Columns.level-disk;
                     right: true;
                     sort: 4;
                     table: root.table;
@@ -723,6 +735,7 @@ export component ProcessPage inherits Rectangle {
                     column: 5 + i; z: self.level;
                     text: c.title;
                     total: c.total == 1 ? Columns.total-gpu : c.total == 2 ? Columns.total-network : "";
+                    heat: c.total == 1 ? Columns.level-gpu : c.total == 2 ? Columns.level-network : -1;
                     right: c.right;
                     sort: c.sort;
                     table: root.table;

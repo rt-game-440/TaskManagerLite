@@ -5,6 +5,7 @@ mod details;
 mod file_dialog;
 mod format;
 mod header_totals;
+mod heat;
 mod history;
 mod highlight;
 mod i18n;

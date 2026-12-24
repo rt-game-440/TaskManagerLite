@@ -1130,6 +1130,11 @@ impl Controller {
         cols.set_total_disk(text(t.disk).into());
         cols.set_total_gpu(text(t.gpu).into());
         cols.set_total_network(text(t.network).into());
+        cols.set_level_cpu(crate::heat::total(t.cpu));
+        cols.set_level_memory(crate::heat::total(t.memory));
+        cols.set_level_disk(crate::heat::total(t.disk));
+        cols.set_level_gpu(crate::heat::total(t.gpu));
+        cols.set_level_network(crate::heat::total(t.network));
     }
 
     /// 迷你图的尺寸与 performance-page.slint 中 ResourceCard 的布局一致。
@@ -1404,9 +1409,9 @@ impl Controller {
                     cpu: cpu_text.into(),
                     memory: memory_text.into(),
                     disk: disk_text.into(),
-                    cpu_heat: (cpu / 40.0).min(1.0),
-                    memory_heat: (memory as f32 / (1024.0 * 1024.0 * 1024.0)).min(1.0),
-                    disk_heat: (disk / (20.0 * 1024.0 * 1024.0)).min(1.0) as f32,
+                    cpu_level: crate::heat::percent(cpu),
+                    memory_level: crate::heat::memory(memory),
+                    disk_level: crate::heat::disk(disk),
                     depth: r.depth as i32,
                     has_children: r.has_children,
                     expanded: r.expanded,
@@ -1429,6 +1434,7 @@ impl Controller {
                         .unwrap_or_else(|| self.blank_icon.clone()),
                     header: false,
                     extra: Self::detail_cells(s, p, r.totals.as_ref()),
+                    extra_levels: Self::detail_levels(s, p, r.totals.as_ref()),
                     active_gpus_tip: if show_active_gpus
                         && let Some(cards) = crate::details::active_gpus(p, r.totals.as_ref())
                         && cards.len() > 1
@@ -1609,8 +1615,11 @@ impl Controller {
 fn same_row(a: &ProcRow, b: &ProcRow) -> bool {
     a.extra.row_count() == b.extra.row_count()
         && a.extra.iter().zip(b.extra.iter()).all(|(x, y)| x == y)
+        && a.extra_levels.row_count() == b.extra_levels.row_count()
+        && a.extra_levels.iter().zip(b.extra_levels.iter()).all(|(x, y)| x == y)
         && ProcRow {
             extra: b.extra.clone(),
+            extra_levels: b.extra_levels.clone(),
             ..a.clone()
         } == *b
 }
