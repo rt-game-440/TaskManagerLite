@@ -1,5 +1,6 @@
-//! 所有列表共用的列宽规则：每列的下限、默认宽度，以及自动铺满、拖动与双击恢复。
-//! 界面侧只有 `ui/table.slint` 一份表头与单元格，宽度一律由这里算出，不在 Slint 里另写数值。
+//! 所有列表共用的列宽与列顺序规则：每列的下限、默认宽度，以及自动铺满、拖动与双击恢复。
+//! 界面侧只有 `ui/table.slint` 一份表头与单元格，宽度与位置一律由这里算出，不在 Slint 里另写数值。
+//! 拖动换列的过程与动画见 `column_motion.rs`。
 
 use tml_core::DetailColumn;
 
@@ -127,13 +128,47 @@ pub const OTHERS: [(&str, &[Spec]); 7] = [
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
     pub columns: Vec<(Spec, f32)>,
+    /// 从左到右的显示顺序，元素为 `columns` 的序号；首列固定在最左。
+    pub order: Vec<usize>,
     /// 自动铺满窗口；拖过任一分隔线后变为假，此后放不下就横向滚动、放得下右侧留空。
     pub auto: bool,
 }
 
 impl Table {
     fn new(specs: &[Spec]) -> Self {
-        Self { columns: specs.iter().map(|s| (*s, s.default)).collect(), auto: true }
+        Self { columns: specs.iter().map(|s| (*s, s.default)).collect(), order: (0..specs.len()).collect(), auto: true }
+    }
+
+    /// 各列静止时的左缘，按列序号排列。
+    pub fn lefts(&self, widths: &[f32]) -> Vec<f32> {
+        let mut out = vec![0.0; widths.len()];
+        let mut x = 0.0;
+        for &i in &self.order {
+            out[i] = x;
+            x += widths[i];
+        }
+        out
+    }
+
+    /// 显示顺序对应的列名，用于保存；默认顺序为 `None`。
+    pub fn order_ids(&self) -> Option<Vec<&'static str>> {
+        (!self.order.is_sorted()).then(|| self.order.iter().map(|&i| self.columns[i].0.id).collect())
+    }
+
+    /// 按列名恢复顺序：未知与重复的列名跳过，没提到的列排在最后。
+    pub fn set_order<S: AsRef<str>>(&mut self, ids: &[S]) {
+        let mut order = vec![0];
+        let named = ids.iter().filter_map(|id| self.columns.iter().position(|(s, _)| s.id == id.as_ref()));
+        for i in named.chain(0..self.columns.len()) {
+            if !order.contains(&i) {
+                order.push(i);
+            }
+        }
+        self.order = order;
+    }
+
+    pub fn reset_order(&mut self) {
+        self.order = (0..self.columns.len()).collect();
     }
 
     /// 各列在页面宽度 `page` 下的实际宽度；`hidden` 列为 0。
@@ -254,10 +289,12 @@ impl Tables {
         ((!self.process.auto).then(|| w(0)), ColumnWidths { pid: w(1), cpu: w(2), memory: w(3), disk: w(4) })
     }
 
-    /// 进程列表的可选列随用户的选择增减，接在基本列之后。
+    /// 进程列表的可选列随用户的选择增减，接在基本列之后；新增的列显示在最右侧。
     pub fn set_details(&mut self, shown: &[Shown]) {
+        let order: Vec<_> = self.process.order.iter().map(|&i| self.process.columns[i].0.id).collect();
         self.process.columns.truncate(PROCESS_BASE);
         self.process.columns.extend(shown.iter().map(|d| (details::spec(d.column), d.width)));
+        self.process.set_order(&order);
     }
 
     /// 拖动后把可选列的宽度写回显示列表。
@@ -271,7 +308,7 @@ impl Tables {
     pub fn changed(&self) -> Vec<(&'static str, Table)> {
         self.others
             .iter()
-            .filter(|(_, t)| !t.auto || t.columns.iter().any(|(s, w)| *w != s.default))
+            .filter(|(_, t)| !t.auto || !t.order.is_sorted() || t.columns.iter().any(|(s, w)| *w != s.default))
             .cloned()
             .collect()
     }
@@ -358,6 +395,33 @@ mod tests {
         assert_eq!(w[PID], 0.0);
         assert_eq!(Table::row_width(&w, 712.0), 712.0);
         assert!(w[0] >= 180.0);
+    }
+
+    #[test]
+    fn 列顺序按列名保存与恢复() {
+        for t in all() {
+            let mut ids: Vec<_> = t.columns.iter().map(|(s, _)| s.id).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), t.columns.len(), "同一张表的列名不能重复");
+        }
+        let (_, mut t) = blank("startup").unwrap();
+        assert_eq!(t.order_ids(), None);
+        // 首列被写到后面、未知、重复、缺少的列名都能容错。
+        t.set_order(&["source", "name", "nope", "source", "publisher"]);
+        assert_eq!(t.order, [0, 3, 1, 2]);
+        assert_eq!(t.lefts(&[10.0, 20.0, 30.0, 40.0]), [0.0, 50.0, 70.0, 10.0]);
+        assert_eq!(t.order_ids().unwrap(), ["name", "source", "publisher", "state"]);
+    }
+
+    #[test]
+    fn 增减可选列时保留其他列的顺序() {
+        let shown = |c: &[DetailColumn]| c.iter().map(|&column| Shown { column, width: 100.0 }).collect::<Vec<_>>();
+        let mut t = Tables::default();
+        t.set_details(&shown(&[DetailColumn::Gpu, DetailColumn::User]));
+        t.process.set_order(&["name", "user", "disk", "gpu", "cpu"]);
+        t.set_details(&shown(&[DetailColumn::User, DetailColumn::Threads]));
+        assert_eq!(t.process.order_ids().unwrap(), ["name", "user", "disk", "cpu", "pid", "memory", "threads"]);
     }
 
     #[test]

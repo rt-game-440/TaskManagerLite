@@ -114,6 +114,8 @@ pub struct Settings {
     pub name_width: Option<f32>,
     /// 进程列表是否显示 PID 列（默认隐藏，表头右键菜单切换）。存在 `columns.pid_shown`。
     pub show_pid: bool,
+    /// 进程列表的列顺序（列名）；`None` 为默认顺序。存在 `columns.order`。
+    pub column_order: Option<Vec<String>>,
     /// 显示中的“详细信息”列，按显示顺序。
     pub details: Vec<Shown>,
     /// 用 ETW 统计进程磁盘速率（需要管理员权限，默认关闭，见 ADR-0004）。
@@ -165,6 +167,7 @@ impl Default for Settings {
             tables: Vec::new(),
             name_width: None,
             show_pid: false,
+            column_order: None,
             details: details::default_shown(),
             accurate_disk_io: false,
             highlight_changes: true,
@@ -369,6 +372,9 @@ impl Settings {
                         *width = spec.clamp(v as f32);
                     }
                 }
+                if let Some(order) = names(saved.get("order")) {
+                    table.set_order(&order);
+                }
                 s.tables.push((id, table));
             }
         }
@@ -427,6 +433,7 @@ impl Settings {
             if let Some(b) = c.get("pid_shown").and_then(Value::as_bool) {
                 s.show_pid = b;
             }
+            s.column_order = names(c.get("order"));
         }
         if let Some(b) = o.get("background_sampling").and_then(Value::as_bool) {
             s.background_sampling = b;
@@ -534,6 +541,9 @@ impl Settings {
                 let mut m = Map::new();
                 m.insert("auto".into(), t.auto.into());
                 m.insert("widths".into(), Value::Object(widths));
+                if let Some(order) = t.order_ids() {
+                    m.insert("order".into(), order.into());
+                }
                 ((*id).to_owned(), Value::Object(m))
             });
             o.insert("tables".into(), Value::Object(all.collect()));
@@ -555,6 +565,9 @@ impl Settings {
             c.insert("name".into(), number(w));
         }
         c.insert("pid_shown".into(), self.show_pid.into());
+        if let Some(order) = &self.column_order {
+            c.insert("order".into(), order.clone().into());
+        }
         o.insert("columns".into(), Value::Object(c));
         let shown: Vec<Value> = self
             .details
@@ -594,6 +607,11 @@ impl Settings {
         text.push('\n');
         text
     }
+}
+
+/// 字符串数组；类型不对时为 `None`，非字符串的元素跳过。
+fn names(v: Option<&Value>) -> Option<Vec<String>> {
+    Some(v?.as_array()?.iter().filter_map(Value::as_str).map(str::to_owned).collect())
 }
 
 /// 读取结果，用于写日志。
@@ -691,6 +709,7 @@ mod tests {
             columns: ColumnWidths { pid: 90.0, cpu: 94.5, memory: 140.0, disk: 200.0 },
             name_width: Some(310.5),
             show_pid: true,
+            column_order: Some(vec!["name".into(), "gpu".into(), "cpu".into()]),
             details: vec![
                 Shown { column: DetailColumn::CommandLine, width: 420.5 },
                 Shown { column: DetailColumn::Handles, width: 76.0 },
@@ -857,6 +876,10 @@ mod tests {
         assert!(!s.tables[0].1.auto);
         let widths: Vec<f32> = s.tables[0].1.columns.iter().map(|c| c.1).collect();
         assert_eq!(widths, [140.0, 180.0, 80.0, tables::MAX_WIDTH]);
+        let s = parse(r#"{"tables": {"startup": {"order": ["state", 3, "name"]}}, "columns": {"order": "cpu"}}"#);
+        assert_eq!(s.tables[0].1.order, [0, 2, 1, 3]);
+        assert_eq!(s.column_order, None);
+        assert_eq!(parse(&s.to_json()).tables, s.tables);
         assert_eq!(Settings::default().language, 0);
         assert_eq!(parse(r#"{"theme": "dark"}"#).language, 0);
         assert_eq!(parse(r#"{"language": "zh"}"#).language, 1);

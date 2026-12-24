@@ -604,7 +604,7 @@ fn module_paths_render_across_column_widths() {
     crate::toolbar_fit::init_headless();
     let w = ProcessDetailsWindow::new().unwrap();
     let g = w.global::<crate::Tables>();
-    g.on_layout(|name, page, hidden, _| columns::layout_of(&Tables::default(), name, page, hidden));
+    g.on_layout(|name, page, hidden, _| columns::layout_of(&Tables::default(), &Default::default(), name, page, hidden));
     g.set_revision(1);
     let rows = [("plugins", "a.dll"), ("another", "a.dll"), ("plugins", "module-with-a-very-long-name.dll")].map(|(folder, name)| ModuleRow {
         name: name.into(),
@@ -639,4 +639,192 @@ fn module_paths_render_across_column_widths() {
     update_timers_and_animations();
     assert_eq!(w.get_module_tip(), w.get_modules().row_data(1).unwrap().path);
     assert_ne!(w.get_module_tip(), path);
+}
+
+/// 用真实指针事件拖动表头换列：换位、松手落定、Esc 取消、首列固定、单击仍排序、调列宽不受影响、重启后保留。
+#[test]
+fn dragging_a_header_reorders_columns() {
+    use crate::screenshot::table_layout;
+    use slint::platform::{Key, PointerEventButton::Left, WindowEvent};
+    let (ui, c, _commands) = fixture();
+    ui.window().set_size(slint::LogicalSize::new(1080.0, 700.0));
+    let send = |e| ui.window().dispatch_event(e);
+    let at = |x: f32| slint::LogicalPosition::new(ui.get_sidebar_width() + x, 82.0);
+    let press = |x: f32| {
+        send(WindowEvent::PointerMoved { position: at(x) });
+        send(WindowEvent::PointerPressed { position: at(x), button: Left });
+    };
+    let mv = |x: f32| send(WindowEvent::PointerMoved { position: at(x) });
+    let up = |x: f32| send(WindowEvent::PointerReleased { position: at(x), button: Left });
+    let order = |name: &str| c.tables.borrow().get(name).unwrap().order.clone();
+    let settle = || (0..200).for_each(|_| c.step_motion(0.008, true));
+    let motion = |name: &str| table_layout(&ui, name).motion;
+    for (page, name) in [(0, "process"), (3, "startup"), (4, "services"), (5, "connections")] {
+        ui.set_page(page);
+        send(WindowEvent::PointerExited);
+        ui.window().take_snapshot().unwrap();
+        let first = order(name);
+        let l = table_layout(&ui, name);
+        let (left, width) = |i| -> (f32, f32) { (l.lefts.row_data(i).unwrap(), l.widths.row_data(i).unwrap()) }(3);
+        let end = l.page_width - 30.0;
+        // 移动不到 6 像素仍是单击。
+        let sort = ui.get_sort_key();
+        press(left + 20.0);
+        mv(left + 24.0);
+        assert!(motion(name).row_data(3).unwrap().level == 0);
+        up(left + 24.0);
+        if page == 0 {
+            assert_ne!(ui.get_sort_key(), sort, "单击表头仍然排序");
+        }
+        let sort = ui.get_sort_key();
+        // 拖到最左：停在首列右边。
+        press(left + 20.0);
+        mv(left - 40.0);
+        assert_eq!(motion(name).row_data(3).unwrap().level, 2, "{name}");
+        mv(30.0);
+        ui.window().take_snapshot().unwrap();
+        assert_eq!(order(name)[..2], [0, 3], "{name}");
+        // Esc 取消；松手前继续移动不会重新抓起。
+        send(WindowEvent::KeyPressed { text: Key::Escape.into() });
+        assert_eq!(order(name), first, "{name}");
+        mv(60.0);
+        assert_eq!(order(name), first, "{name}");
+        up(60.0);
+        settle();
+        assert!(motion(name).iter().all(|m| m == Default::default()));
+        // 拖到最右后松手。
+        press(left + 20.0);
+        mv(left + 40.0);
+        mv(end);
+        up(end);
+        settle();
+        assert_eq!(*order(name).last().unwrap(), 3, "{name}");
+        assert_eq!(ui.get_sort_key(), sort, "拖动不触发排序");
+        let now = table_layout(&ui, name);
+        let moved = now.lefts.row_data(3).unwrap();
+        assert!((moved + width + 10.0 - l.page_width).abs() < 1.0, "{name} 应落在最右：{moved}");
+        assert!(now.motion.iter().all(|m| m == Default::default()));
+        // 首列拖不动。
+        let kept = order(name);
+        press(40.0);
+        mv(end);
+        up(end);
+        assert_eq!(order(name), kept, "{name}");
+        // 换位后分隔线仍然只调它左边那一列。
+        let edge = moved - 2.0;
+        let neighbor = kept[kept.len() - 2];
+        let before = table_layout(&ui, name).widths;
+        press(edge);
+        mv(edge + 15.0);
+        up(edge + 15.0);
+        let after = table_layout(&ui, name).widths;
+        for i in 0..kept.len() {
+            let want = before.row_data(i).unwrap() + if i == neighbor { 15.0 } else { 0.0 };
+            assert!((after.row_data(i).unwrap() - want).abs() < 0.1, "{name} 第 {i} 列");
+        }
+        ui.window().take_snapshot().unwrap();
+    }
+    ui.global::<Columns>().invoke_reset_details();
+    assert!(order("process").is_sorted(), "恢复默认列同时恢复顺序");
+}
+
+/// 浮起的列完全盖住经过的列：往左、往右拖都一样，下面那列的文字怎么变，它的像素都不变。
+#[test]
+fn lifted_column_hides_the_columns_beneath() {
+    use crate::screenshot::table_layout;
+    use slint::platform::{PointerEventButton::Left, WindowEvent};
+    let (ui, c, _commands) = fixture();
+    ui.window().set_size(slint::LogicalSize::new(1080.0, 400.0));
+    ui.global::<Columns>().invoke_toggle_detail(5);
+    c.state.borrow_mut().snapshot = group().0;
+    ui.invoke_sort_by(sort_index(SortKey::Pid));
+    // 等侧边栏的展开动画结束，表格才停在最终位置。
+    ui.window().take_snapshot().unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    slint::platform::update_timers_and_animations();
+    let side = ui.get_sidebar_width();
+    let send = |e| ui.window().dispatch_event(e);
+    let at = |x: f32| slint::LogicalPosition::new(side + x, 82.0);
+    let texts = |memory: &str| {
+        ui.global::<Columns>().set_total_memory(memory.into());
+        for i in 0..c.rows.row_count() {
+            let mut row = c.rows.row_data(i).unwrap();
+            row.memory = memory.into();
+            c.rows.set_row_data(i, row);
+        }
+    };
+    // CPU（2）往右、磁盘（4）与可选列（5）往左，都停在内存列（3）上方，还没有越过中线。
+    for i in [2usize, 4, 5] {
+        let l = table_layout(&ui, "process");
+        let (left, width) = |k: usize| -> (f32, f32) { (l.lefts.row_data(k).unwrap(), l.widths.row_data(k).unwrap()) }(3);
+        let mine = l.lefts.row_data(i).unwrap();
+        let target = left + if i < 3 { -0.55 } else { 0.55 } * width;
+        send(WindowEvent::PointerMoved { position: at(mine + 20.0) });
+        send(WindowEvent::PointerPressed { position: at(mine + 20.0), button: Left });
+        send(WindowEvent::PointerMoved { position: at(mine + 30.0) });
+        send(WindowEvent::PointerMoved { position: at(target + 30.0) });
+        c.step_motion(1.0, true);
+        let shot = |text: &str| {
+            texts(text);
+            let b = ui.window().take_snapshot().unwrap();
+            let x0 = (side + target).ceil() as usize + 1;
+            let x1 = x0 + l.widths.row_data(i).unwrap() as usize - 3;
+            let w = b.width() as usize;
+            (57..300).flat_map(|y| b.as_slice()[y * w + x0..y * w + x1].to_vec()).collect::<Vec<_>>()
+        };
+        assert!(shot("") == shot("8888888888"), "第 {i} 列下面的文字透了上来");
+        send(WindowEvent::PointerMoved { position: at(mine + 30.0) });
+        send(WindowEvent::PointerReleased { position: at(mine + 30.0), button: Left });
+        c.step_motion(1.0, true);
+        c.step_motion(1.0, true);
+    }
+}
+
+/// 换列动画的逐帧图，供目视检查：`TML_FRAMES=<目录> cargo test -p tml-app column_drag_frames -- --ignored`。
+/// 每帧推进 16 毫秒：抓起内存列左拖换位、松手，落定途中抓起磁盘列右拖，再按 Esc 滑回。
+#[test]
+#[ignore = "输出逐帧图，单独运行"]
+fn column_drag_frames() {
+    use crate::screenshot::{table_layout, write_bmp};
+    use slint::platform::{Key, PointerEventButton::Left, WindowEvent};
+    let Some(dir) = std::env::var_os("TML_FRAMES").map(std::path::PathBuf::from) else { return };
+    let (ui, c, _commands) = fixture();
+    for dark in [false, true] {
+        ui.invoke_set_dark(dark);
+        ui.window().set_size(slint::LogicalSize::new(900.0, 360.0));
+        let cols = ui.global::<Columns>();
+        cols.set_total_cpu("12%".into());
+        cols.set_total_memory("48%".into());
+        c.state.borrow_mut().snapshot = group().0;
+        ui.invoke_sort_by(sort_index(SortKey::Pid));
+        ui.invoke_select(1);
+        let send = |e| ui.window().dispatch_event(e);
+        let at = |x: f32| slint::LogicalPosition::new(ui.get_sidebar_width() + x, 82.0);
+        let n = Cell::new(0);
+        let shot = || {
+            n.set(n.get() + 1);
+            write_bmp(&dir.join(format!("{}-{:02}.bmp", if dark { "dark" } else { "light" }, n.get())), &ui.window().take_snapshot().unwrap()).unwrap();
+            c.step_motion(0.016, true);
+        };
+        let l = table_layout(&ui, "process");
+        let left = |i| l.lefts.row_data(i).unwrap() + 40.0;
+        send(WindowEvent::PointerMoved { position: at(left(3)) });
+        send(WindowEvent::PointerPressed { position: at(left(3)), button: Left });
+        for k in 1..=10 {
+            send(WindowEvent::PointerMoved { position: at(left(3) - 11.0 * k as f32) });
+            shot();
+        }
+        send(WindowEvent::PointerReleased { position: at(left(3) - 110.0), button: Left });
+        (0..4).for_each(|_| shot());
+        send(WindowEvent::PointerMoved { position: at(left(4)) });
+        send(WindowEvent::PointerPressed { position: at(left(4)), button: Left });
+        for k in 1..=6 {
+            send(WindowEvent::PointerMoved { position: at(left(4) - 25.0 * k as f32) });
+            shot();
+        }
+        send(WindowEvent::KeyPressed { text: Key::Escape.into() });
+        (0..16).for_each(|_| shot());
+        send(WindowEvent::PointerReleased { position: at(0.0), button: Left });
+        cols.invoke_reset_details();
+    }
 }

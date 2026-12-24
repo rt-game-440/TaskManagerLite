@@ -168,29 +168,28 @@ export component GpuMemoryDialog inherits Rectangle {
                             background: Theme.hover;
                             TableHeader {
                                 width: 100%; height: 100%;
-                                table: area.table; scroll-x: list.content-x;
-                                SortHeader { table: area.table; column: 0; text: @tr("进程名"); }
-                                SortHeader { table: area.table; column: 1; text: "PID"; right: true; }
-                                MemoryHeader { table: area.table; column: 2; label: @tr("专用显存"); short-label: @tr("专用"); right: true; }
-                                MemoryHeader { table: area.table; column: 3; label: @tr("共享显存"); short-label: @tr("共享"); right: true; }
-                                SortHeader { table: area.table; column: 4; text: @tr("合计"); right: true; }
+                                table: area.table; scroll-x <=> list.content-x;
+                                SortHeader { table: area.table; column: 0; z: self.level; backdrop: Theme.hover; text: @tr("进程名"); }
+                                SortHeader { table: area.table; column: 1; z: self.level; backdrop: Theme.hover; text: "PID"; right: true; }
+                                MemoryHeader { table: area.table; column: 2; z: self.level; backdrop: Theme.hover; label: @tr("专用显存"); short-label: @tr("专用"); right: true; }
+                                MemoryHeader { table: area.table; column: 3; z: self.level; backdrop: Theme.hover; label: @tr("共享显存"); short-label: @tr("共享"); right: true; }
+                                SortHeader { table: area.table; column: 4; z: self.level; backdrop: Theme.hover; text: @tr("合计"); right: true; }
                             }
                         }
                         list := ListView {
                             vertical-stretch: 1;
                             content-width: area.table.row-width;
-                            for row in GpuMemoryData.rows: Rectangle {
+                            for row in GpuMemoryData.rows: line := Rectangle {
                                 width: area.table.row-width;
                                 height: Theme.row-height;
                                 background: touch.has-hover ? Theme.hover : transparent;
                                 touch := TouchArea { }
-                                HorizontalLayout {
-                                    alignment: start;
-                                    TableCell { table: area.table; column: 0; text: row.name; tip: row.name; has-icon: true; icon: row.icon; }
-                                    Amount { table: area.table; column: 1; amount: row.pid; }
-                                    Amount { table: area.table; column: 2; amount: row.dedicated; high: row.dedicated-high; }
-                                    Amount { table: area.table; column: 3; amount: row.shared; high: row.shared-high; }
-                                    Amount { table: area.table; column: 4; amount: row.total; high: row.total != "—" && (row.dedicated-high || row.shared-high); }
+                                Rectangle {
+                                    TableCell { table: area.table; column: 0; z: self.level; backdrop: line.background; text: row.name; tip: row.name; has-icon: true; icon: row.icon; }
+                                    Amount { table: area.table; column: 1; z: self.level; backdrop: line.background; amount: row.pid; }
+                                    Amount { table: area.table; column: 2; z: self.level; backdrop: line.background; amount: row.dedicated; high: row.dedicated-high; }
+                                    Amount { table: area.table; column: 3; z: self.level; backdrop: line.background; amount: row.shared; high: row.shared-high; }
+                                    Amount { table: area.table; column: 4; z: self.level; backdrop: line.background; amount: row.total; high: row.total != "—" && (row.dedicated-high || row.shared-high); }
                                 }
                             }
                         }

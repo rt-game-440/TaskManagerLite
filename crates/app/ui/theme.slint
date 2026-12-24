@@ -32,6 +32,9 @@ export global Theme {
     // 页内悬停浮层：与页面底色拉开对比，边框也比分隔线更明显。
     out property <brush> popup: dark ? #3a3a3a : #f3f3f3;
     out property <brush> popup-border: dark ? #ffffff26 : #00000026;
+    // 拖动换列时浮起的列，叠在行底色上。
+    out property <color> lifted: dark ? #ffffff17 : #0000000b;
+    out property <color> lifted-shadow: dark ? #00000070 : #00000026;
     out property <brush> divider: dark ? #ffffff14 : #0000000f;
     out property <brush> hover: dark ? #ffffff0f : #0000000a;
     out property <brush> selected: dark ? #4c9bf540 : #4c9bf52e;

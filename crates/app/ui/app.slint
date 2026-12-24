@@ -546,6 +546,9 @@ export component AppWindow inherits Window {
     }
 
     keys := FocusScope {
+        capture-key-pressed(event) => {
+            if Tables.capture-key(event.text) { accept } else { reject }
+        }
         key-pressed(event) => {
             if root.confirm-kind != 0 {
                 if event.text == Key.Escape {

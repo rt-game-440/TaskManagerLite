@@ -16,6 +16,7 @@ mod placement;
 mod sampling;
 mod screenshot;
 mod settings;
+mod column_motion;
 mod tables;
 mod texts;
 mod tray;

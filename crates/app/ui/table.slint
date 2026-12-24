@@ -2,10 +2,19 @@ import { Palette } from "std-widgets.slint";
 import { Theme, Chevron } from "theme.slint";
 import { TipBox } from "controls.slint";
 
-// 所有列表共用的表头、列宽与单元格。各列的下限、默认宽度和铺满规则只在 Rust 侧的 tables.rs 定义。
+// 所有列表共用的表头、列宽、列顺序与单元格。各列的下限、默认宽度和铺满规则只在 Rust 侧的 tables.rs 定义，
+// 拖动换列的动画在 column_motion.rs。
 //
 // 用法：页面声明 `property <TableLayout> table: Tables.layout("表名", 页面宽度, -1, Tables.revision);`，
-// 表头用 TableHeader 包住一组 ColumnHeader，行宽取 `table.row-width`，单元格宽取 `table.widths[列序号]`。
+// 表头用 TableHeader 包住一组 ColumnHeader，行宽取 `table.row-width`；一行里的 TableCell（或 Cell）按列序号
+// 自己定位，直接放进行的 Rectangle，不要套布局。
+
+// 一列在换列动画中的状态：相对静止位置的偏移、浮起程度（0–1）与层级（拖动中 2，落定中 1）。
+export struct ColumnMotion {
+    offset: length,
+    lift: float,
+    level: int,
+}
 
 // 一张表在当前页面宽度下的布局。hidden 为暂时隐藏的列序号（没有则为 -1）。
 export struct TableLayout {
@@ -13,6 +22,9 @@ export struct TableLayout {
     page-width: length,
     hidden: int,
     widths: [length],
+    // 各列静止时的左缘，按列序号排列。
+    lefts: [length],
+    motion: [ColumnMotion],
     row-width: length,
 }
 
@@ -24,12 +36,76 @@ export global Tables {
     // 拖动第 i 列的分隔线到目标宽度；双击分隔线恢复。
     callback resize(TableLayout, int, length);
     callback reset(TableLayout, int);
+    // 正在拖动换列的表名（没有则为空）与指针在表格内容中的横坐标，由 Rust 写入。
+    in property <string> dragging;
+    in property <length> drag-pointer;
+    // 拖着第 i 列到指针位置（内容坐标）；首次调用即抓起。
+    callback drag(TableLayout, int, length);
+    // 拖动中表格自动横向滚动，内容相对指针移过的距离。
+    callback drag-scrolled(TableLayout, length);
+    callback drop(TableLayout);
+    callback cancel-drag();
+
+    // 窗口的按键先经过这里：拖动中 Esc 取消，其余按键不响应，以免拖到一半切走页面。返回是否已处理。
+    public function capture-key(text: string) -> bool {
+        if self.dragging == "" {
+            return false;
+        }
+        if text == Key.Escape {
+            self.cancel-drag();
+        }
+        return true;
+    }
 }
 
-// 一个列标题：点击排序，右边缘的分隔线调本列宽度。
-export component ColumnHeader inherits Rectangle {
+// 浮起的列的叠加色与两侧阴影。
+component Lift inherits Rectangle {
+    background: Theme.lifted;
+    Rectangle {
+        x: -8px;
+        width: 8px;
+        background: @linear-gradient(90deg, transparent 0%, Theme.lifted-shadow 100%);
+    }
+
+    Rectangle {
+        x: parent.width;
+        width: 8px;
+        background: @linear-gradient(90deg, Theme.lifted-shadow 0%, transparent 100%);
+    }
+}
+
+// 一列中的一格：按列顺序定位，换列时随列移动。底色用 tint。
+// 浮起时先用不透明的页面底色加行底色 backdrop 垫底，盖住经过的列，抓起与放下的瞬间外观不变。
+// 使用处都要写 `z: self.level;`：Slint 只看写在使用处的 z，写在这里不起作用，浮起的列会被右边的列压住。
+export component Cell inherits Rectangle {
     in property <TableLayout> table;
     in property <int> column;
+    in property <brush> tint;
+    in property <brush> backdrop;
+    out property <int> level: root.motion.level;
+    private property <ColumnMotion> motion: root.table.motion[root.column];
+
+    x: root.table.lefts[root.column] + root.motion.offset;
+    width: root.table.widths[root.column];
+    background: root.motion.level > 0 ? transparent : root.tint;
+    if root.motion.level > 0: Rectangle {
+        background: Theme.surface;
+        Rectangle {
+            background: root.backdrop;
+        }
+
+        Rectangle {
+            background: root.tint;
+        }
+
+        Lift {
+            opacity: root.motion.lift;
+        }
+    }
+}
+
+// 一个列标题：点击排序，按住横向拖动与其他列换位（首列固定），右边缘的分隔线调本列宽度。
+export component ColumnHeader inherits Cell {
     in property <string> text;
     in property <bool> active;
     in property <bool> descending;
@@ -48,13 +124,35 @@ export component ColumnHeader inherits Rectangle {
     property <length> drag-width;
     property <TextHorizontalAlignment> align: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
 
-    width: root.table.widths[root.column];
-    background: touch.has-hover ? Theme.hover : transparent;
+    // 按下时指针在表格内容中的横坐标；移动超过几像素才算拖动，否则仍是点击。
+    property <length> pressed-at;
+    property <bool> dragged;
+
+    tint: touch.has-hover ? Theme.hover : transparent;
     touch := TouchArea {
         clicked => {
-            root.clicked();
+            if !root.dragged {
+                root.clicked();
+            }
+        }
+        moved => {
+            // 拖动中按 Esc 取消后，松手前不再重新抓起。
+            if self.pressed && root.column > 0 && !(root.dragged && Tables.dragging == "") {
+                if root.dragged || abs(root.x + self.mouse-x - root.pressed-at) > 6px {
+                    root.dragged = true;
+                    Tables.drag(root.table, root.column, root.x + self.mouse-x);
+                }
+            }
         }
         pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.pressed-at = root.x + self.mouse-x;
+                root.dragged = false;
+            } else if root.dragged && e.kind == PointerEventKind.cancel {
+                Tables.cancel-drag();
+            } else if root.dragged && e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                Tables.drop(root.table);
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 root.context-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
@@ -140,25 +238,40 @@ export component ColumnHeader inherits Rectangle {
     }
 }
 
-// 表头容器：与列表一起横向滚动。显式的 x/width 让表头的尺寸约束不传给页面。
+// 表头容器：与列表一起横向滚动，拖动换列到左右边缘时自动滚动。显式的 x/width 让表头的尺寸约束不传给页面。
 export component TableHeader inherits Rectangle {
     in property <TableLayout> table;
-    in property <length> scroll-x;
+    in-out property <length> scroll-x;
     clip: true;
-    HorizontalLayout {
+    Timer {
+        interval: 16ms;
+        running: Tables.dragging != "" && Tables.dragging == root.table.name && root.table.row-width > root.table.page-width;
+        triggered => {
+            // 指针越靠近（或越过）边缘滚得越快。
+            let at = Tables.drag-pointer + root.scroll-x;
+            let edge = 32px;
+            let step = at < edge ? -min(14px, (edge - at) * 0.3)
+                : at > root.width - edge ? min(14px, (at - root.width + edge) * 0.3) : 0px;
+            let target = max(root.table.page-width - root.table.row-width, min(0px, root.scroll-x - step));
+            if step != 0px && target != root.scroll-x {
+                let dx = root.scroll-x - target;
+                root.scroll-x = target;
+                Tables.drag-scrolled(root.table, dx);
+            }
+        }
+    }
+
+    Rectangle {
         x: root.scroll-x;
         y: 0px;
         width: root.table.row-width;
         height: parent.height;
-        alignment: start;
         @children
     }
 }
 
 // 文字单元格：左缘或右缘与列标题对齐，放不下时用省略号（数值不能截成看似完整的残缺数字）。
-export component TableCell inherits Rectangle {
-    in property <TableLayout> table;
-    in property <int> column;
+export component TableCell inherits Cell {
     in property <string> text;
     in property <bool> right;
     in property <color> ink: Palette.foreground;
@@ -169,7 +282,6 @@ export component TableCell inherits Rectangle {
     in property <image> icon;
     private property <length> start: root.right ? 4px : root.has-icon ? 34px : 10px;
 
-    width: root.table.widths[root.column];
     if root.tip != "" && label.preferred-width > label.width: Tooltip {
         TipBox { text: root.tip; }
     }

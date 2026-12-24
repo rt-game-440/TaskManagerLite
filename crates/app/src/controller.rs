@@ -116,6 +116,8 @@ pub struct Controller {
     /// 显示中的详细信息列（表头）与列选择菜单的选项；原地更新，见 `columns::assign`。
     /// 全部列表的列宽。界面在求值布局时读取，写入时不得同时读界面属性。
     tables: RefCell<Tables>,
+    /// 拖动换列的动画。
+    motion: columns::MotionState,
     detail_headers: Rc<VecModel<DetailHeader>>,
     detail_choices: Rc<VecModel<DetailChoice>>,
     /// 当前取图标用的物理像素边长（随显示缩放变化）。
@@ -318,6 +320,9 @@ impl Controller {
         tables.restore(&settings.tables);
         tables.set_process_base(settings.name_width, settings.columns);
         tables.set_details(&settings.details);
+        if let (Some(order), Some(t)) = (&settings.column_order, tables.get_mut(crate::tables::PROCESS)) {
+            t.set_order(order);
+        }
         let c = Rc::new(Self {
             startup_entries: RefCell::new(Vec::new()),
             startup_all: RefCell::new(Vec::new()),
@@ -349,6 +354,7 @@ impl Controller {
             info_worker: OnceCell::new(),
             sig_worker: OnceCell::new(),
             tables: RefCell::new(tables),
+            motion: Default::default(),
             detail_headers: Rc::new(VecModel::default()),
             detail_choices: Rc::new(VecModel::default()),
             icon_px: Cell::new(0),
@@ -670,6 +676,10 @@ impl Controller {
             let tables = self.tables.borrow();
             (settings.name_width, settings.columns) = tables.process_base();
             settings.tables = tables.changed();
+            settings.column_order = tables
+                .get(crate::tables::PROCESS)
+                .and_then(|t| t.order_ids())
+                .map(|ids| ids.into_iter().map(str::to_owned).collect());
         }
         settings.show_pid = cols.get_show_pid();
         let result = store.save(&settings);

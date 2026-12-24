@@ -36,20 +36,20 @@ export component ConnectionsPage inherits Rectangle {
             background: Theme.surface-raised;
             TableHeader {
                 width: 100%; height: 100%;
-                table: root.table; scroll-x: list.content-x;
-                ColumnHeader { table: root.table; column: 0; text: @tr("进程名"); active: ConnectionData.sort-key == 0; descending: ConnectionData.descending; clicked => { ConnectionData.sort(0); } }
-                ColumnHeader { table: root.table; column: 1; text: "PID"; right: true; active: ConnectionData.sort-key == 1; descending: ConnectionData.descending; clicked => { ConnectionData.sort(1); } }
-                ColumnHeader { table: root.table; column: 2; text: @tr("协议"); active: ConnectionData.sort-key == 2; descending: ConnectionData.descending; clicked => { ConnectionData.sort(2); } }
-                ColumnHeader { table: root.table; column: 3; text: @tr("本地地址"); active: ConnectionData.sort-key == 3; descending: ConnectionData.descending; clicked => { ConnectionData.sort(3); } }
-                ColumnHeader { table: root.table; column: 4; text: @tr("远程地址"); active: ConnectionData.sort-key == 4; descending: ConnectionData.descending; clicked => { ConnectionData.sort(4); } }
-                ColumnHeader { table: root.table; column: 5; text: @tr("状态"); active: ConnectionData.sort-key == 5; descending: ConnectionData.descending; clicked => { ConnectionData.sort(5); } }
+                table: root.table; scroll-x <=> list.content-x;
+                ColumnHeader { table: root.table; column: 0; z: self.level; backdrop: Theme.surface-raised; text: @tr("进程名"); active: ConnectionData.sort-key == 0; descending: ConnectionData.descending; clicked => { ConnectionData.sort(0); } }
+                ColumnHeader { table: root.table; column: 1; z: self.level; backdrop: Theme.surface-raised; text: "PID"; right: true; active: ConnectionData.sort-key == 1; descending: ConnectionData.descending; clicked => { ConnectionData.sort(1); } }
+                ColumnHeader { table: root.table; column: 2; z: self.level; backdrop: Theme.surface-raised; text: @tr("协议"); active: ConnectionData.sort-key == 2; descending: ConnectionData.descending; clicked => { ConnectionData.sort(2); } }
+                ColumnHeader { table: root.table; column: 3; z: self.level; backdrop: Theme.surface-raised; text: @tr("本地地址"); active: ConnectionData.sort-key == 3; descending: ConnectionData.descending; clicked => { ConnectionData.sort(3); } }
+                ColumnHeader { table: root.table; column: 4; z: self.level; backdrop: Theme.surface-raised; text: @tr("远程地址"); active: ConnectionData.sort-key == 4; descending: ConnectionData.descending; clicked => { ConnectionData.sort(4); } }
+                ColumnHeader { table: root.table; column: 5; z: self.level; backdrop: Theme.surface-raised; text: @tr("状态"); active: ConnectionData.sort-key == 5; descending: ConnectionData.descending; clicked => { ConnectionData.sort(5); } }
             }
         }
         Rectangle {
             vertical-stretch: 1;
             list := ListView {
                 content-width: root.table.row-width;
-                for row[i] in ConnectionData.rows: Rectangle {
+                for row[i] in ConnectionData.rows: line := Rectangle {
                     width: root.table.row-width;
                     height: Theme.row-height;
                     background: ConnectionData.selected == i ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
@@ -64,14 +64,13 @@ export component ConnectionsPage inherits Rectangle {
                             }
                         }
                     }
-                    HorizontalLayout {
-                        alignment: start;
-                        TableCell { table: root.table; column: 0; text: row.name; has-icon: true; icon: row.icon; }
-                        TableCell { table: root.table; column: 1; text: "\{row.pid}"; right: true; }
-                        TableCell { table: root.table; column: 2; text: row.protocol; }
-                        TableCell { table: root.table; column: 3; text: row.local; }
-                        TableCell { table: root.table; column: 4; text: row.remote; }
-                        TableCell { table: root.table; column: 5; text: row.state; }
+                    Rectangle {
+                        TableCell { table: root.table; column: 0; z: self.level; backdrop: line.background; text: row.name; has-icon: true; icon: row.icon; }
+                        TableCell { table: root.table; column: 1; z: self.level; backdrop: line.background; text: "\{row.pid}"; right: true; }
+                        TableCell { table: root.table; column: 2; z: self.level; backdrop: line.background; text: row.protocol; }
+                        TableCell { table: root.table; column: 3; z: self.level; backdrop: line.background; text: row.local; }
+                        TableCell { table: root.table; column: 4; z: self.level; backdrop: line.background; text: row.remote; }
+                        TableCell { table: root.table; column: 5; z: self.level; backdrop: line.background; text: row.state; }
                     }
                     touch := TouchArea {
                         // TouchArea 会吞掉右键：右键按下时选中该行并弹出菜单。

@@ -93,14 +93,19 @@ pub fn export_view(
 /// 把视图整理成表格。
 ///
 /// 列：分组视图先有“分组”（应用/后台进程），树形与分组视图再有“层级”（0 为根，1 为根的子进程……），
-/// 然后是界面上的 名称、PID、CPU、内存、磁盘 和已选的详细信息列。分组标题行不导出（信息在“分组”列里）。
+/// 然后按界面上从左到右的顺序 `order`（0 名称、1 PID、2 CPU、3 内存、4 磁盘、5+i 第 i 个详细信息列）排列。分组标题行不导出（信息在“分组”列里）。
 pub fn process_table(
     snapshot: &ProcessSnapshot,
     view: &[ViewRow],
     mode: ViewMode,
     details: &[Shown],
     titles: &Titles,
+    order: &[usize],
 ) -> ProcessTable {
+    let arrange = |mut cells: Vec<String>| {
+        let shown = order.iter().filter(|&&i| i != 1 || titles.pid.is_some());
+        shown.filter_map(|&i| cells.get_mut(i).map(std::mem::take)).collect::<Vec<_>>()
+    };
     let mut header = Vec::new();
     if mode == ViewMode::Group {
         header.push(texts::export_group_title().to_owned());
@@ -108,10 +113,9 @@ pub fn process_table(
     if mode != ViewMode::Flat {
         header.push(texts::export_depth_title().to_owned());
     }
-    header.push(titles.name.clone());
-    header.extend(titles.pid.clone());
-    header.extend([&titles.cpu, &titles.memory, &titles.disk].map(String::clone));
-    header.extend(details.iter().map(|d| details::title(d.column).to_owned()));
+    let pid = titles.pid.clone().unwrap_or_default();
+    let basic = [titles.name.clone(), pid, titles.cpu.clone(), titles.memory.clone(), titles.disk.clone()];
+    header.extend(arrange(basic.into_iter().chain(details.iter().map(|d| details::title(d.column).to_owned())).collect()));
 
     let mut rows = Vec::with_capacity(view.len());
     let mut group = None;
@@ -129,12 +133,10 @@ pub fn process_table(
         if mode != ViewMode::Flat {
             cells.push(r.depth.to_string());
         }
-        cells.push(p.name.clone());
-        if titles.pid.is_some() {
-            cells.push(p.key.pid.to_string());
-        }
-        cells.extend(basic_texts(cpu, memory, disk));
-        cells.extend(details.iter().map(|d| details::cell(p, d.column, r.totals.as_ref())));
+        let mut values = vec![p.name.clone(), p.key.pid.to_string()];
+        values.extend(basic_texts(cpu, memory, disk));
+        values.extend(details.iter().map(|d| details::cell(p, d.column, r.totals.as_ref())));
+        cells.extend(arrange(values));
         rows.push((p.key, cells));
     }
     ProcessTable { header, rows }
@@ -314,7 +316,7 @@ impl Controller {
         let copied = {
             let s = self.state.borrow();
             s.selected.and_then(|key| {
-                let table = process_table(&s.snapshot, &s.view, s.opts.mode, &s.details, &titles);
+                let table = process_table(&s.snapshot, &s.view, s.opts.mode, &s.details, &titles, &self.process_order());
                 let (_, cells) = table.rows.into_iter().find(|(k, _)| *k == key)?;
                 let name = s.snapshot.processes.iter().find(|p| p.key == key)?.name.clone();
                 Some((name, tml_core::csv::tab_line(&cells), cells.len()))
@@ -344,7 +346,7 @@ impl Controller {
             return Err(ExportError::NoData);
         }
         let view = export_view(&s.snapshot, s.app_pids.as_ref(), &s.opts)?;
-        let table = process_table(&s.snapshot, &view, s.opts.mode, &s.details, &titles);
+        let table = process_table(&s.snapshot, &view, s.opts.mode, &s.details, &titles, &self.process_order());
         Ok((table.into_rows(), sensitive_columns(&s.details)))
     }
 
@@ -573,13 +575,31 @@ mod tests {
         ViewOptions { mode, sort_key: tml_core::SortKey::Pid, descending: false, ..Default::default() }
     }
 
+    /// 默认顺序。
+    const ALL: [usize; 7] = [0, 1, 2, 3, 4, 5, 6];
+
+    #[test]
+    fn columns_follow_the_order_on_screen() {
+        let snap = snapshot();
+        let view = export_view(&snap, None, &opts(ViewMode::Tree)).unwrap();
+        let d = shown(&[DetailColumn::Threads, DetailColumn::User]);
+        let order = [0, 6, 4, 1, 5, 2, 3];
+        let t = process_table(&snap, &view, ViewMode::Tree, &d, &titles(), &order);
+        assert_eq!(t.header, ["层级", "名称", "用户名", "磁盘 ≈", "PID", "线程", "CPU", "内存"]);
+        assert_eq!(t.rows[1].1[4], "10");
+        assert_eq!(t.rows[1].1[6], "3.0%");
+        let t = process_table(&snap, &view, ViewMode::Tree, &d, &Titles { pid: None, ..titles() }, &order);
+        assert_eq!(t.header, ["层级", "名称", "用户名", "磁盘 ≈", "线程", "CPU", "内存"]);
+        assert_eq!(t.rows[1].1[5], "3.0%");
+    }
+
     #[test]
     fn flat_table_matches_the_list_columns_and_sort() {
         let snap = snapshot();
         let o = opts(ViewMode::Flat);
         let view = export_view(&snap, None, &o).unwrap();
         let d = shown(&[DetailColumn::CommandLine, DetailColumn::Threads]);
-        let t = process_table(&snap, &view, ViewMode::Flat, &d, &titles());
+        let t = process_table(&snap, &view, ViewMode::Flat, &d, &titles(), &ALL);
         assert_eq!(t.header, ["名称", "PID", "CPU", "内存", "磁盘 ≈", "命令行", "线程"]);
         let pids: Vec<&str> = t.rows.iter().map(|(_, c)| c[1].as_str()).collect();
         assert_eq!(pids, ["1", "10", "11", "12", "20"]);
@@ -604,7 +624,7 @@ mod tests {
         let apps = HashSet::from([10]);
         let view = export_view(&snap, Some(&apps), &opts(mode)).unwrap();
         let d = shown(&[DetailColumn::ActiveGpus]);
-        let table = process_table(&snap, &view, mode, &d, &titles());
+        let table = process_table(&snap, &view, mode, &d, &titles(), &ALL);
         assert_eq!(table.header.last().unwrap(), "正使用的 GPU");
         let cells = |pid| &table.rows.iter().find(|(k, _)| k.pid == pid).unwrap().1;
         let all = "GPU 0 · 同型号、GPU 1 · 同型号";
@@ -623,7 +643,7 @@ mod tests {
         snap.processes[2].services = Some(vec!["Dhcp".to_owned(), "Dnscache".to_owned()].into());
         let view = export_view(&snap, None, &opts(ViewMode::Flat)).unwrap();
         let d = shown(&[DetailColumn::Services]);
-        let t = process_table(&snap, &view, ViewMode::Flat, &d, &titles());
+        let t = process_table(&snap, &view, ViewMode::Flat, &d, &titles(), &ALL);
         assert_eq!(t.header[5], "服务");
         let by_pid = |pid: &str| t.rows.iter().find(|(_, c)| c[1] == pid).unwrap().1[5].clone();
         assert_eq!(by_pid("10"), details::cell(&snap.processes[1], DetailColumn::Services, None));
@@ -639,7 +659,7 @@ mod tests {
         // 界面里 app.exe 折叠了，导出仍包含它的后代。
         o.collapsed.insert(snap.processes[1].key);
         let view = export_view(&snap, None, &o).unwrap();
-        let t = process_table(&snap, &view, ViewMode::Tree, &[], &titles());
+        let t = process_table(&snap, &view, ViewMode::Tree, &[], &titles(), &ALL);
         assert_eq!(t.header[..3], ["层级", "名称", "PID"]);
         let got: Vec<(String, String)> = t.rows.iter().map(|(_, c)| (c[0].clone(), c[1].clone())).collect();
         let expect: Vec<(String, String)> = [("0", "root.exe"), ("1", "app.exe"), ("2", "child.exe"), ("3", "grand.exe"), ("0", "svc.exe")]
@@ -658,7 +678,7 @@ mod tests {
         let apps: HashSet<u32> = [10].into_iter().collect();
         let o = opts(ViewMode::Group);
         let view = export_view(&snap, Some(&apps), &o).unwrap();
-        let t = process_table(&snap, &view, ViewMode::Group, &[], &titles());
+        let t = process_table(&snap, &view, ViewMode::Group, &[], &titles(), &ALL);
         assert_eq!(t.header[..4], ["分组", "层级", "名称", "PID"]);
         let got: Vec<(&str, &str, &str)> =
             t.rows.iter().map(|(_, c)| (c[0].as_str(), c[1].as_str(), c[2].as_str())).collect();
@@ -788,7 +808,7 @@ mod tests {
         let mut header = titles();
         header.pid = None;
         let view = export_view(&snap, Some(&HashSet::from([10])), &options).unwrap();
-        let table = process_table(&snap, &view, options.mode, &[], &header);
+        let table = process_table(&snap, &view, options.mode, &[], &header, &ALL);
         assert!(!table.header.iter().any(|name| name == "PID"));
         assert!(table.rows.iter().all(|(_, row)| row.len() == table.header.len()));
         let rows: Vec<_> = table.rows.iter().map(|(key, row)| (key.pid, row[1].as_str(), row[2].as_str())).collect();

@@ -99,7 +99,7 @@ export global ProcessMenu {
 component HeatCell inherits TableCell {
     in property <float> heat;
     right: true;
-    background: Theme.heat.with-alpha(root.heat * (Theme.dark ? 0.32 : 0.42));
+    tint: Theme.heat.with-alpha(root.heat * (Theme.dark ? 0.32 : 0.42));
 }
 
 component ProcRowView inherits Rectangle {
@@ -404,8 +404,9 @@ component ProcRowView inherits Rectangle {
         }
     }
 
-    HorizontalLayout {
+    Rectangle {
         HorizontalLayout {
+            x: 0px;
             width: root.name-width;
             padding-left: 6px + root.indent;
             padding-right: root.stack-pid ? 4px : 10px;
@@ -478,25 +479,21 @@ component ProcRowView inherits Rectangle {
             }
         }
 
-        if Columns.show-pid: TableCell { table: root.table; column: 1; right: true; text: root.data.pid; }
+        if Columns.show-pid: TableCell { table: root.table; column: 1; z: self.level; backdrop: root.background; right: true; text: root.data.pid; }
 
-        HeatCell { table: root.table; column: 2; text: root.data.cpu; heat: root.data.cpu-heat; }
+        HeatCell { table: root.table; column: 2; z: self.level; backdrop: root.background; text: root.data.cpu; heat: root.data.cpu-heat; }
 
-        HeatCell { table: root.table; column: 3; text: root.data.memory; heat: root.data.memory-heat; }
+        HeatCell { table: root.table; column: 3; z: self.level; backdrop: root.background; text: root.data.memory; heat: root.data.memory-heat; }
 
-        HeatCell { table: root.table; column: 4; text: root.data.disk; heat: root.data.disk-heat; }
+        HeatCell { table: root.table; column: 4; z: self.level; backdrop: root.background; text: root.data.disk; heat: root.data.disk-heat; }
 
         for t[i] in root.data.extra: TableCell {
             table: root.table;
-            column: 5 + i;
+            column: 5 + i; z: self.level;
+            backdrop: root.background;
             text: t;
             right: Columns.extra[i].right;
             tip: !Columns.extra[i].active-gpus ? "" : root.data.active-gpus-tip != "" ? root.data.active-gpus-tip : t;
-        }
-
-        // 与表头一致：列宽总和小于表格宽度时右侧留空。
-        Rectangle {
-            horizontal-stretch: 1;
         }
     }
 
@@ -638,9 +635,9 @@ export component ProcessPage inherits Rectangle {
                 width: 100%;
                 height: 100%;
                 table: root.table;
-                scroll-x: list.content-x;
+                scroll-x <=> list.content-x;
                 ProcessHeader {
-                    column: 0;
+                    column: 0; z: self.level;
                     text: Columns.title-name;
                     right: false;
                     sort: 0;
@@ -656,7 +653,7 @@ export component ProcessPage inherits Rectangle {
                 }
 
                 if Columns.show-pid: ProcessHeader {
-                    column: 1;
+                    column: 1; z: self.level;
                     text: Columns.title-pid;
                     right: true;
                     sort: 1;
@@ -672,7 +669,7 @@ export component ProcessPage inherits Rectangle {
                 }
 
                 ProcessHeader {
-                    column: 2;
+                    column: 2; z: self.level;
                     text: Columns.title-cpu;
                     total: Columns.total-cpu;
                     right: true;
@@ -689,7 +686,7 @@ export component ProcessPage inherits Rectangle {
                 }
 
                 ProcessHeader {
-                    column: 3;
+                    column: 3; z: self.level;
                     text: Columns.title-memory;
                     total: Columns.total-memory;
                     right: true;
@@ -706,7 +703,7 @@ export component ProcessPage inherits Rectangle {
                 }
 
                 ProcessHeader {
-                    column: 4;
+                    column: 4; z: self.level;
                     text: Columns.title-disk;
                     total: Columns.total-disk;
                     right: true;
@@ -723,7 +720,7 @@ export component ProcessPage inherits Rectangle {
                 }
 
                 for c[i] in Columns.extra: ProcessHeader {
-                    column: 5 + i;
+                    column: 5 + i; z: self.level;
                     text: c.title;
                     total: c.total == 1 ? Columns.total-gpu : c.total == 2 ? Columns.total-network : "";
                     right: c.right;
