@@ -1,4 +1,5 @@
 //! Windows 服务。仅由服务页按需调用：一次枚举拿到状态与 PID，启动类型、描述、组按服务名缓存。
+use crate::elevate::{self, SERVICE_CODES, hex, unhex};
 use crate::error::{ElevationError, SystemError};
 use std::{
     collections::HashMap,
@@ -195,7 +196,7 @@ impl Action {
 
 /// 提权子进程的参数（不含 exe）：`--service-control <动作> <十六进制服务名>`。
 fn elevated_args(name: &str, action: Action) -> String {
-    format!("--service-control {} {}", action.arg(), crate::startup::hex(name))
+    format!("--service-control {} {}", action.arg(), hex(name))
 }
 
 /// 直接执行失败后是否改走 UAC 提权子进程：仅在允许提权、当前未提权、且失败原因是“拒绝访问”时。
@@ -239,13 +240,45 @@ pub enum ServiceError {
     BadStartType,
 }
 
+/// 可经提权子进程退出码回传的业务失败；序号即协议，只在末尾追加。
+const CHILD_REASONS: [ServiceError; 10] = [
+    ServiceError::EmptyConfig,
+    ServiceError::StoppedAfterStart,
+    ServiceError::NotStopped,
+    ServiceError::InvalidName,
+    ServiceError::BadArgumentCount,
+    ServiceError::BadAction,
+    ServiceError::BadNameEncoding,
+    ServiceError::StartTypeBlocked(StartTypeBlock::Driver),
+    ServiceError::StartTypeBlocked(StartTypeBlock::Protected),
+    ServiceError::BadStartType,
+];
+
 impl ServiceError {
-    /// 提权子进程用作退出码：Win32 错误码，否则 1。
+    /// 日志里记录的错误码：Win32 错误码，否则 1。
     pub fn exit_code(&self) -> i32 {
         match self {
             Self::System(e) => e.exit_code(),
             _ => 1,
         }
+    }
+
+    /// 提权子进程的退出码，约定见 `elevate` 模块。
+    fn child_exit_code(&self) -> u32 {
+        match self {
+            Self::System(e) => elevate::system_exit_code(e),
+            reason => elevate::reason_exit_code(SERVICE_CODES, &CHILD_REASONS, reason),
+        }
+    }
+
+    /// 父进程把子进程的失败还原成原来的原因。
+    fn from_elevation(e: ElevationError) -> Self {
+        if let ElevationError::ChildFailed(code) = e
+            && let Some(reason) = elevate::reason_from_exit_code(SERVICE_CODES, &CHILD_REASONS, code)
+        {
+            return reason;
+        }
+        Self::Elevation(e)
     }
 }
 
@@ -667,7 +700,7 @@ fn control_direct(name: &str, action: Action) -> Result<()> {
 pub fn control(name: &str, action: Action, elevate: bool) -> Result<()> {
     match control_direct(name, action) {
         Err(e) if should_elevate(&e, elevate, crate::is_elevated()) => {
-            crate::startup::run_elevated(&elevated_args(name, action)).map_err(ServiceError::Elevation)
+            elevate::run_elevated(&elevated_args(name, action)).map_err(ServiceError::from_elevation)
         }
         r => r,
     }
@@ -683,10 +716,10 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
             return Err(ServiceError::BadArgumentCount);
         }
         let action = Action::parse(&args[2]).ok_or(ServiceError::BadAction)?;
-        let name = crate::startup::unhex(&args[3]).ok_or(ServiceError::BadNameEncoding)?;
+        let name = unhex(&args[3]).ok_or(ServiceError::BadNameEncoding)?;
         control_direct(&name, action)
     })();
-    Some(result.map_or_else(|e| e.exit_code(), |()| 0))
+    Some(result.map_or_else(|e| e.child_exit_code() as i32, |()| 0))
 }
 
 #[cfg(test)]
@@ -801,11 +834,11 @@ mod tests {
         assert!(!should_elevate(&ServiceError::StartTypeBlocked(StartTypeBlock::Protected), true, false));
         assert!(!should_elevate(&ServiceError::System(SystemError::Win32(1060)), true, false));
         let args = elevated_args("Spooler", Action::SetStartType(StartType::Manual));
-        assert_eq!(args, format!("--service-control start-type=manual {}", crate::startup::hex("Spooler")));
+        assert_eq!(args, format!("--service-control start-type=manual {}", hex("Spooler")));
         // 子进程能解析回同一动作与服务名。
         let parts: Vec<String> = std::iter::once("tml".to_owned()).chain(args.split(' ').map(str::to_owned)).collect();
         assert_eq!(Action::parse(&parts[2]), Some(Action::SetStartType(StartType::Manual)));
-        assert_eq!(crate::startup::unhex(&parts[3]).as_deref(), Some("Spooler"));
+        assert_eq!(unhex(&parts[3]).as_deref(), Some("Spooler"));
     }
 
     #[test]
@@ -841,6 +874,19 @@ mod tests {
         assert_eq!(denied.exit_code(), 5);
         assert_eq!(ServiceError::NotStopped.exit_code(), 1);
         assert_eq!(ServiceError::System(SystemError::Other { code: -1, message: "x".into() }).exit_code(), 1);
+    }
+
+    #[test]
+    fn business_errors_survive_the_child_exit_code() {
+        for reason in CHILD_REASONS {
+            let code = reason.child_exit_code();
+            assert!(code >= elevate::CHILD_CODE_BASE, "{reason:?}");
+            assert_eq!(ServiceError::from_elevation(ElevationError::ChildFailed(code)), reason);
+        }
+        assert_eq!(ServiceError::System(SystemError::Win32(1053)).child_exit_code(), 1053);
+        for e in [ElevationError::Cancelled, ElevationError::ChildFailed(0xC000_0005)] {
+            assert_eq!(ServiceError::from_elevation(e.clone()), ServiceError::Elevation(e));
+        }
     }
 
     #[test]

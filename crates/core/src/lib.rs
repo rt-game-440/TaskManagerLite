@@ -13,6 +13,7 @@ mod details;
 mod diskio;
 mod disks;
 mod dump;
+mod elevate;
 mod end_tree;
 pub mod modules;
 pub mod handles;
