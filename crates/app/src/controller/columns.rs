@@ -9,7 +9,8 @@ use tml_core::{DetailColumn, SortKey};
 use super::{Controller, State};
 use crate::sampling::Command;
 use crate::details::{self, InfoWorker, SigWorker, Shown, needs_eco, needs_gpu, needs_services};
-use crate::{AppWindow, Columns, DetailChoice, DetailHeader};
+use crate::tables::{self, Table, Tables};
+use crate::{AppWindow, Columns, DetailChoice, DetailHeader, TableLayout};
 
 /// 详细信息列在排序序号中的起点：序号 = 100 + 列在 `DetailColumn::ALL` 中的位置。
 pub const SORT_BASE: i32 = 100;
@@ -68,6 +69,18 @@ fn needs_static(shown: &[Shown]) -> bool {
     shown.iter().any(|s| s.column.needs_static())
 }
 
+/// 一张表在页面宽度 `page` 下的布局，供界面使用。
+pub(super) fn layout_of(tables: &Tables, name: SharedString, page: f32, hidden: i32) -> TableLayout {
+    let widths = tables.get(&name).map(|t| t.widths(page, usize::try_from(hidden).ok())).unwrap_or_default();
+    TableLayout {
+        name,
+        page_width: page,
+        hidden,
+        row_width: Table::row_width(&widths, page),
+        widths: ModelRc::new(VecModel::from(widths)),
+    }
+}
+
 impl Controller {
     pub(super) fn bind_columns(self: &Rc<Self>, ui: &AppWindow) {
         let cols = ui.global::<Columns>();
@@ -88,25 +101,16 @@ impl Controller {
         cols.on_reset_details(move || {
             if let Some(c) = c.upgrade() {
                 if let Some(ui) = c.ui.upgrade() {
-                    // 同时回到默认布局（名称列固定默认宽度，四个资源列等分其余宽度）。
                     ui.global::<Columns>().set_show_pid(false);
-                    ui.global::<Columns>().set_name(0.0);
+                }
+                // 同时回到自动铺满（名称列取默认宽度，四个资源列等分其余宽度）。
+                if let Some(t) = c.tables.borrow_mut().get_mut(tables::PROCESS) {
+                    t.auto = true;
                 }
                 c.edit_columns(|s| s.details = details::default_shown());
             }
         });
-        let c = Rc::downgrade(self);
-        cols.on_resize_detail(move |i, w| {
-            if let Some(c) = c.upgrade() {
-                c.set_detail_width(i, Some(w));
-            }
-        });
-        let c = Rc::downgrade(self);
-        cols.on_reset_detail_width(move |i| {
-            if let Some(c) = c.upgrade() {
-                c.set_detail_width(i, None);
-            }
-        });
+        self.bind_tables(&ui.global::<crate::Tables>());
         self.sync_columns();
     }
 
@@ -148,31 +152,67 @@ impl Controller {
         self.refresh_rows();
     }
 
-    /// 第 `i` 个显示中的列设为宽度 `w`（限制在允许范围内）；`None` 表示恢复默认宽度。
-    fn set_detail_width(&self, i: i32, w: Option<f32>) {
+    /// 接上列表的布局、拖动与恢复。主窗口与详情窗口各有一份 `Tables` 全局量，都由同一份列宽驱动。
+    pub(super) fn bind_tables(self: &Rc<Self>, g: &crate::Tables<'_>) {
+        let c = Rc::downgrade(self);
+        g.on_layout(move |name, page, hidden, _| {
+            c.upgrade().map(|c| layout_of(&c.tables.borrow(), name, page, hidden)).unwrap_or_default()
+        });
+        let c = Rc::downgrade(self);
+        g.on_resize(move |layout, i, width| {
+            if let Some(c) = c.upgrade() {
+                c.edit_table(&layout, i, |t, i, page, hidden| t.resize(i, width, page, hidden));
+            }
+        });
+        let c = Rc::downgrade(self);
+        g.on_reset(move |layout, i| {
+            if let Some(c) = c.upgrade() {
+                c.edit_table(&layout, i, Table::reset);
+            }
+        });
+        // 接上回调之前求值过的布局需要重算。
+        g.set_revision(g.get_revision() + 1);
+    }
+
+    /// 一张表各列的下限，供截图与测试核对。
+    pub fn column_mins(&self, name: &str) -> Vec<f32> {
+        self.tables.borrow().get(name).map(|t| t.columns.iter().map(|(s, _)| s.min).collect()).unwrap_or_default()
+    }
+
+    fn edit_table(&self, layout: &TableLayout, i: i32, f: impl FnOnce(&mut Table, usize, f32, Option<usize>)) {
+        let Ok(i) = usize::try_from(i) else { return };
         {
-            let mut s = self.state.borrow_mut();
-            let Some(shown) = usize::try_from(i).ok().and_then(|i| s.details.get_mut(i)) else {
-                return;
-            };
-            shown.width = w
-                .unwrap_or_else(|| details::default_width(shown.column))
-                .clamp(details::MIN_WIDTH, details::MAX_WIDTH);
+            let mut tables = self.tables.borrow_mut();
+            let Some(t) = tables.get_mut(&layout.name) else { return };
+            f(t, i, layout.page_width, usize::try_from(layout.hidden).ok());
+            if layout.name == tables::PROCESS {
+                tables.store_details(&mut self.state.borrow_mut().details);
+            }
         }
-        self.sync_columns();
+        self.refresh_tables();
+    }
+
+    /// 列宽或列的增减之后，让所有窗口重算表格布局。
+    fn refresh_tables(&self) {
+        if let Some(ui) = self.ui.upgrade() {
+            let g = ui.global::<crate::Tables>();
+            g.set_revision(g.get_revision() + 1);
+        }
+        if let Some(w) = self.details.window.borrow().as_ref() {
+            let g = w.global::<crate::Tables>();
+            g.set_revision(g.get_revision() + 1);
+        }
     }
 
     /// 把显示中的列与列选择菜单的选项写入界面。
     pub(super) fn sync_columns(&self) {
-        let Some(ui) = self.ui.upgrade() else { return };
         let s = self.state.borrow();
-        let cols = ui.global::<Columns>();
+        self.tables.borrow_mut().set_details(&s.details);
         let headers: Vec<DetailHeader> = s
             .details
             .iter()
             .map(|d| DetailHeader {
                 title: details::title(d.column).into(),
-                width: d.width,
                 right: details::right_aligned(d.column),
                 active_gpus: d.column == DetailColumn::ActiveGpus,
                 sort: sort_index(d.column),
@@ -183,11 +223,6 @@ impl Controller {
                 },
             })
             .collect();
-        cols.set_extra_total(s.details.iter().map(|d| d.width).sum());
-        // 默认布局下 GPU 列与 CPU/内存/磁盘等分宽度，界面需要知道它的位置与已保存的宽度。
-        let gpu = s.details.iter().position(|d| d.column == DetailColumn::Gpu);
-        cols.set_gpu_index(gpu.map_or(-1, |i| i as i32));
-        cols.set_gpu_stored(gpu.map_or(0.0, |i| s.details[i].width));
         assign(&self.detail_headers, headers);
         // 系统不支持效率模式时不提供这一列（它排在 ALL 末尾，下标与 `on_toggle_detail` 仍对得上）。
         let eco_ok = tml_core::eco_supported();
@@ -200,6 +235,8 @@ impl Controller {
             })
             .collect();
         assign(&self.detail_choices, choices);
+        drop(s);
+        self.refresh_tables();
     }
 
     /// 显示了静态信息列时，把新出现的进程交给后台读取；不再显示时释放缓存。

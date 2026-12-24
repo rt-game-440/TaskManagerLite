@@ -310,6 +310,26 @@ fn dialog_layout() {
     assert!(changed(&before, &window.take_snapshot().unwrap()) > 1000, "悬停显示异常说明");
     click(&ui, 560.0, 174.0);
     assert_eq!(data.get_sort_key(), 3, "点击共享显存表头");
+    // 弹层的列宽与其他列表同一套规则：把“专用显存”列往左拖过头，停在下限；双击进程名列恢复铺满。
+    let layout = || ui.global::<crate::Tables>().invoke_layout("gpu_memory".into(), 712.0, -1, 0);
+    let grip = |i: usize| slint::LogicalPosition::new(22.0 + layout().widths.iter().take(i + 1).sum::<f32>(), 174.0);
+    let button = slint::platform::PointerEventButton::Left;
+    let (from, to) = (grip(2), slint::LogicalPosition::new(30.0, 174.0));
+    window.dispatch_event(WindowEvent::PointerMoved { position: from });
+    window.dispatch_event(WindowEvent::PointerPressed { position: from, button });
+    window.dispatch_event(WindowEvent::PointerMoved { position: to });
+    window.dispatch_event(WindowEvent::PointerReleased { position: to, button });
+    assert_eq!(layout().widths.row_data(2), Some(c.column_mins("gpu_memory")[2]));
+    assert_eq!(data.get_sort_key(), 3, "拖动不触发排序");
+    save("narrow");
+    let name = grip(0);
+    window.dispatch_event(WindowEvent::PointerMoved { position: name });
+    for _ in 0..2 {
+        window.dispatch_event(WindowEvent::PointerPressed { position: name, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position: name, button });
+    }
+    assert!((layout().row_width - 712.0).abs() < 0.01);
+    assert!(layout().widths.row_data(2).unwrap() > 116.0, "双击恢复自动铺满");
     let position = slint::LogicalPosition::new(125.0, 310.0);
     window.dispatch_event(WindowEvent::PointerMoved { position });
     let first = window.take_snapshot().unwrap();

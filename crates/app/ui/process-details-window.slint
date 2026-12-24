@@ -1,6 +1,6 @@
 import { Button, Palette, ListView, LineEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { HeaderCell } from "process-page.slint";
+import { ColumnHeader, TableCell, TableHeader, TableLayout, Tables } from "table.slint";
 
 // 线程的一行（#90）。
 export struct ThreadRow { tid: string, priority: string, state: string, cpu: string, start: string, switches: string }
@@ -49,10 +49,10 @@ export component ProcessDetailsWindow inherits Window {
     in property <bool> needs-elevation;
     in property <string> summary;
     in-out property <int> tab: 0;
-    // 各列宽度：0 名称，1 基址，2 大小，3 描述，4 公司（路径占剩余宽度）。
-    in-out property <[length]> widths: [180px, 130px, 90px, 200px, 160px];
+    private property <TableLayout> modules-table: Tables.layout("modules", root.width, -1, Tables.revision);
+    private property <TableLayout> threads-table: Tables.layout("threads", root.width, -1, Tables.revision);
+    private property <TableLayout> handles-table: Tables.layout("handles", root.width, -1, Tables.revision);
     callback elevate();
-    callback resized-column();
     // 切换页签后由 Rust 立刻读取该页签的数据。
     callback tab-changed();
 
@@ -115,27 +115,29 @@ export component ProcessDetailsWindow inherits Window {
             Rectangle {
                 height: 30px;
                 background: Theme.surface-raised;
-                HorizontalLayout {
-                    padding-left: 8px; spacing: 8px;
-                    HeaderCell { text: @tr("类型"); width: 150px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("名称"); min-width: 200px; horizontal-stretch: 1; align: left; resizable: false; }
-                    HeaderCell { text: @tr("句柄值"); width: 100px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("访问掩码"); width: 110px; align: left; resizable: false; }
+                TableHeader {
+                    width: 100%; height: 100%;
+                    table: root.handles-table; scroll-x: handles-list.content-x;
+                    ColumnHeader { table: root.handles-table; column: 0; text: @tr("类型"); }
+                    ColumnHeader { table: root.handles-table; column: 1; text: @tr("名称"); }
+                    ColumnHeader { table: root.handles-table; column: 2; text: @tr("句柄值"); }
+                    ColumnHeader { table: root.handles-table; column: 3; text: @tr("访问掩码"); }
                 }
             }
-            ListView {
+            handles-list := ListView {
                 vertical-stretch: 1;
-                content-width: self.visible-width;
+                content-width: root.handles-table.row-width;
                 for row in root.handles: Rectangle {
+                    width: root.handles-table.row-width;
                     height: Theme.row-height;
                     background: handle-touch.has-hover ? Theme.hover : transparent;
                     handle-touch := TouchArea { }
                     HorizontalLayout {
-                        padding-left: 8px; spacing: 8px;
-                        Text { width: 150px; text: row.kind; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { min-width: 200px; horizontal-stretch: 1; text: row.name; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 100px; text: row.value; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 110px; text: row.access; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
+                        alignment: start;
+                        TableCell { table: root.handles-table; column: 0; text: row.kind; }
+                        TableCell { table: root.handles-table; column: 1; text: row.name; }
+                        TableCell { table: root.handles-table; column: 2; text: row.value; }
+                        TableCell { table: root.handles-table; column: 3; text: row.access; }
                     }
                 }
             }
@@ -146,31 +148,33 @@ export component ProcessDetailsWindow inherits Window {
             Rectangle {
                 height: 30px;
                 background: Theme.surface-raised;
-                HorizontalLayout {
-                    padding-left: 8px; spacing: 8px;
-                    HeaderCell { text: @tr("线程 ID"); width: 80px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("优先级"); width: 80px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("状态"); width: 190px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("CPU 时间"); width: 110px; align: left; resizable: false; }
-                    HeaderCell { text: @tr("起始地址"); min-width: 200px; horizontal-stretch: 1; align: left; resizable: false; }
-                    HeaderCell { text: @tr("上下文切换"); width: 100px; align: left; resizable: false; }
+                TableHeader {
+                    width: 100%; height: 100%;
+                    table: root.threads-table; scroll-x: threads-list.content-x;
+                    ColumnHeader { table: root.threads-table; column: 0; text: @tr("线程 ID"); }
+                    ColumnHeader { table: root.threads-table; column: 1; text: @tr("优先级"); }
+                    ColumnHeader { table: root.threads-table; column: 2; text: @tr("状态"); }
+                    ColumnHeader { table: root.threads-table; column: 3; text: @tr("CPU 时间"); }
+                    ColumnHeader { table: root.threads-table; column: 4; text: @tr("起始地址"); }
+                    ColumnHeader { table: root.threads-table; column: 5; text: @tr("上下文切换"); }
                 }
             }
-            ListView {
+            threads-list := ListView {
                 vertical-stretch: 1;
-                content-width: self.visible-width;
+                content-width: root.threads-table.row-width;
                 for row in root.threads: Rectangle {
+                    width: root.threads-table.row-width;
                     height: Theme.row-height;
                     background: thread-touch.has-hover ? Theme.hover : transparent;
                     thread-touch := TouchArea { }
                     HorizontalLayout {
-                        padding-left: 8px; spacing: 8px;
-                        Text { width: 80px; text: row.tid; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 80px; text: row.priority; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 190px; text: row.state; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 110px; text: row.cpu; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { min-width: 200px; horizontal-stretch: 1; text: row.start; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: 100px; text: row.switches; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
+                        alignment: start;
+                        TableCell { table: root.threads-table; column: 0; text: row.tid; }
+                        TableCell { table: root.threads-table; column: 1; text: row.priority; }
+                        TableCell { table: root.threads-table; column: 2; text: row.state; }
+                        TableCell { table: root.threads-table; column: 3; text: row.cpu; }
+                        TableCell { table: root.threads-table; column: 4; text: row.start; }
+                        TableCell { table: root.threads-table; column: 5; text: row.switches; }
                     }
                 }
             }
@@ -181,39 +185,42 @@ export component ProcessDetailsWindow inherits Window {
             Rectangle {
                 height: 30px;
                 background: Theme.surface-raised;
-                HorizontalLayout {
-                    padding-left: 8px; padding-right: 0px; spacing: 8px;
-                    HeaderCell { text: @tr("名称"); width: root.widths[0]; align: left; resize(w) => { root.widths[0] = max(60px, w); root.resized-column(); } }
-                    HeaderCell { text: @tr("路径"); min-width: 160px; horizontal-stretch: 1; align: left; resizable: false; }
-                    HeaderCell { text: @tr("基址"); width: root.widths[1]; align: left; resize(w) => { root.widths[1] = max(60px, w); root.resized-column(); } }
-                    HeaderCell { text: @tr("大小"); width: root.widths[2]; align: left; resize(w) => { root.widths[2] = max(50px, w); root.resized-column(); } }
-                    HeaderCell { text: @tr("描述"); width: root.widths[3]; align: left; resize(w) => { root.widths[3] = max(60px, w); root.resized-column(); } }
-                    HeaderCell { text: @tr("公司"); width: root.widths[4]; align: left; resize(w) => { root.widths[4] = max(60px, w); root.resized-column(); } }
+                TableHeader {
+                    width: 100%; height: 100%;
+                    table: root.modules-table; scroll-x: modules-list.content-x;
+                    ColumnHeader { table: root.modules-table; column: 0; text: @tr("名称"); }
+                    ColumnHeader { table: root.modules-table; column: 1; text: @tr("路径"); }
+                    ColumnHeader { table: root.modules-table; column: 2; text: @tr("基址"); }
+                    ColumnHeader { table: root.modules-table; column: 3; text: @tr("大小"); }
+                    ColumnHeader { table: root.modules-table; column: 4; text: @tr("描述"); }
+                    ColumnHeader { table: root.modules-table; column: 5; text: @tr("公司"); }
                 }
             }
-            ListView {
+            modules-list := ListView {
                 vertical-stretch: 1;
-                content-width: self.visible-width;
+                content-width: root.modules-table.row-width;
                 for row[i] in root.modules: Rectangle {
+                    width: root.modules-table.row-width;
                     height: Theme.row-height;
                     background: (touch.has-hover || path-touch.has-hover) ? Theme.hover : transparent;
                     touch := TouchArea { }
                     HorizontalLayout {
-                        padding-left: 8px; spacing: 8px;
-                        Text { width: root.widths[0]; text: row.name; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
+                        alignment: start;
+                        TableCell { table: root.modules-table; column: 0; text: row.name; }
                         Rectangle {
-                            min-width: 160px;
-                            horizontal-stretch: 1;
+                            width: root.modules-table.widths[1];
                             clip: true;
                             // 能放下时显示完整路径，否则给文件名留足空间，末级目录按剩余宽度省略。
                             full := Text {
-                                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                                x: 10px; y: 0px; width: max(0px, parent.width - 20px); height: parent.height;
                                 text: row.path;
-                                visible: self.preferred-width <= parent.width;
+                                visible: self.preferred-width <= self.width;
                                 vertical-alignment: center;
                                 color: Palette.foreground;
                             }
                             if !full.visible: Rectangle {
+                                x: full.x;
+                                width: full.width;
                                 accessible-role: text;
                                 accessible-label: row.path;
                                 // 在几何属性中量宽，避免绘制文字时重入软件渲染器。
@@ -245,17 +252,17 @@ export component ProcessDetailsWindow inherits Window {
                                 }
                             }
                         }
-                        Text { width: root.widths[1]; text: row.base; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: root.widths[2]; text: row.size; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: root.widths[3]; text: row.description; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-                        Text { width: root.widths[4]; text: row.company; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
+                        TableCell { table: root.modules-table; column: 2; text: row.base; }
+                        TableCell { table: root.modules-table; column: 3; text: row.size; }
+                        TableCell { table: root.modules-table; column: 4; text: row.description; }
+                        TableCell { table: root.modules-table; column: 5; text: row.company; }
                     }
                 }
             }
         }
     }
     if root.module-tip != "": Rectangle {
-        x: min(8px + root.widths[0], root.width - self.width - 8px);
+        x: min(8px + root.modules-table.widths[0], root.width - self.width - 8px);
         y: root.hover-y + Theme.row-height + self.height + 8px <= root.height
             ? root.hover-y + Theme.row-height + 4px : max(4px, root.hover-y - self.height - 4px);
         width: min(root.width - 32px, path-measure.preferred-width + 24px);

@@ -16,6 +16,7 @@ mod placement;
 mod sampling;
 mod screenshot;
 mod settings;
+mod tables;
 mod texts;
 mod tray;
 #[cfg(all(test, feature = "renderer-software"))]

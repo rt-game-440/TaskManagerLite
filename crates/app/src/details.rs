@@ -12,10 +12,7 @@ use std::sync::mpsc::{self, Sender};
 use tml_core::{DetailColumn, Process, ProcessKey, SigSlot, Signature, StaticInfo, StaticReader};
 
 use crate::format;
-
-/// 可选列的宽度范围（逻辑像素）。命令行、路径往往很长，上限比基本列宽。
-pub const MIN_WIDTH: f32 = 40.0;
-pub const MAX_WIDTH: f32 = 1200.0;
+use crate::tables::{self, Spec};
 
 /// 列标题。
 pub fn title(c: DetailColumn) -> &'static str {
@@ -51,24 +48,32 @@ pub fn default_shown() -> Vec<Shown> {
     vec![Shown { column: DetailColumn::Gpu, width: default_width(DetailColumn::Gpu) }]
 }
 
-/// 列的默认宽度（逻辑像素）。
+/// 列宽规则：下限按该列常见最长内容加留白取（见 `tables.rs`），长文字列保证能看到开头一段。
+pub fn spec(c: DetailColumn) -> Spec {
+    let (min, default) = match c {
+        DetailColumn::Session => (76.0, 76.0),
+        DetailColumn::Threads => (60.0, 72.0),
+        DetailColumn::Arch => (64.0, 72.0),
+        DetailColumn::Gpu => (80.0, 80.0),
+        DetailColumn::Elevated | DetailColumn::Handles => (72.0, 76.0),
+        DetailColumn::EcoMode => (84.0, 88.0),
+        DetailColumn::Network => (104.0, 104.0),
+        DetailColumn::Status | DetailColumn::Priority => (80.0, 88.0),
+        DetailColumn::CpuTime => (88.0, 88.0),
+        DetailColumn::WorkingSet | DetailColumn::PeakWorkingSet | DetailColumn::Commit => (100.0, 108.0),
+        DetailColumn::User => (120.0, 120.0),
+        DetailColumn::StartTime => (156.0, 156.0),
+        DetailColumn::Services | DetailColumn::Company => (120.0, 180.0),
+        DetailColumn::Signature => (120.0, 200.0),
+        DetailColumn::Description => (120.0, 220.0),
+        DetailColumn::Path | DetailColumn::ActiveGpus => (120.0, 300.0),
+        DetailColumn::CommandLine => (120.0, 360.0),
+    };
+    Spec { id: c.id(), min, default, fill: tables::detail_fill(c) }
+}
+
 pub fn default_width(c: DetailColumn) -> f32 {
-    match c {
-        DetailColumn::Session | DetailColumn::Threads | DetailColumn::Arch | DetailColumn::Gpu => 72.0,
-        DetailColumn::Elevated | DetailColumn::Handles => 76.0,
-        DetailColumn::EcoMode => 88.0,
-        DetailColumn::Network => 96.0,
-        DetailColumn::Signature => 200.0,
-        DetailColumn::Services => 180.0,
-        DetailColumn::Status | DetailColumn::Priority | DetailColumn::CpuTime => 88.0,
-        DetailColumn::WorkingSet | DetailColumn::PeakWorkingSet | DetailColumn::Commit => 108.0,
-        DetailColumn::User => 120.0,
-        DetailColumn::StartTime => 156.0,
-        DetailColumn::Company => 180.0,
-        DetailColumn::Description => 220.0,
-        DetailColumn::Path | DetailColumn::ActiveGpus => 300.0,
-        DetailColumn::CommandLine => 360.0,
-    }
+    spec(c).default
 }
 
 /// 数值列右对齐，文字列左对齐。
@@ -442,7 +447,7 @@ mod tests {
     fn every_column_has_title_and_sane_width() {
         for c in DetailColumn::ALL {
             assert!(!title(c).is_empty());
-            assert!((MIN_WIDTH..=MAX_WIDTH).contains(&default_width(c)));
+            assert_eq!(spec(c).clamp(default_width(c)), default_width(c));
         }
     }
 

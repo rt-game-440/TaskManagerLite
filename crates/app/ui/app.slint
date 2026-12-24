@@ -1,6 +1,7 @@
 import { Button, ComboBox, LineEdit, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { ColumnLayout, GraphHover, ProcRow, Resource, ResourceKind, ResourceTint } from "types.slint";
+import { GraphHover, ProcRow, Resource, ResourceKind, ResourceTint } from "types.slint";
+import { TableLayout, Tables } from "table.slint";
 import { ProcessPage, Columns, ProcessMenu } from "process-page.slint";
 import { PerformancePage } from "performance-page.slint";
 import { MiniWindow, OpacityChoice } from "mini-window.slint";
@@ -23,7 +24,7 @@ export { AffinityData, CpuBox }
 import { GpuMemoryData, GpuMemoryDialog, GpuMemoryRow } from "gpu-memory.slint";
 export { GpuMemoryData, GpuMemoryRow }
 
-export { ColumnLayout, GraphHover, MemoryView, ProcRow, Resource, ResourceKind, ResourceTint, StatItem, Columns, ProcessMenu, MiniWindow, OpacityChoice, SettingsData, ProcessDetailsWindow, ModuleRow, ThreadRow }
+export { TableLayout, Tables, GraphHover, MemoryView, ProcRow, Resource, ResourceKind, ResourceTint, StatItem, Columns, ProcessMenu, MiniWindow, OpacityChoice, SettingsData, ProcessDetailsWindow, ModuleRow, ThreadRow }
 export { CoreGraph, CpuData, GridLayout } from "cpu-detail.slint";
 
 // 导出图标：向下的箭头落进托盘（保存到文件）。

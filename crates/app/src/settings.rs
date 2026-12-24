@@ -15,6 +15,7 @@ use tml_core::{DetailColumn, SortKey, ViewMode};
 
 use crate::details::{self, Shown};
 use crate::history::Window;
+use crate::tables;
 
 const FILE_NAME: &str = "settings.json";
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -42,12 +43,11 @@ pub struct WindowRect {
     pub height: f32,
 }
 
-/// 进程详情窗口的尺寸与列宽（#74）。
+/// 进程详情窗口的尺寸（#74）；各页签的列宽在 `Settings::tables`。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DetailsWindow {
     pub width: f32,
     pub height: f32,
-    pub widths: [f32; 5],
 }
 
 /// 迷你模式（#19）。
@@ -74,10 +74,6 @@ impl Default for MiniSettings {
     }
 }
 
-/// 进程列表名称列固定宽度的范围（与 process-page.slint 的 `Columns.name-fixed-min/max` 一致）。
-pub const NAME_WIDTH_MIN: f32 = 100.0;
-pub const NAME_WIDTH_MAX: f32 = 1200.0;
-
 /// 进程列表中可调宽度的列，单位为逻辑像素；名称列另存在 `Settings::name_width`。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColumnWidths {
@@ -87,42 +83,17 @@ pub struct ColumnWidths {
     pub disk: f32,
 }
 
-impl ColumnWidths {
-    pub const MIN: f32 = 48.0;
-    pub const MAX: f32 = 1200.0;
-
-    pub fn clamped(self) -> Self {
-        let c = |v: f32| v.clamp(Self::MIN, Self::MAX);
-        Self { pid: c(self.pid), cpu: c(self.cpu), memory: c(self.memory), disk: c(self.disk) }
-    }
-
-    /// 在可用宽度 `available`（列表宽度减去右侧留白）内求有效列宽：名称列至少保留 `name_min`，
-    /// 其余列超出预算时，把各自高出下限的部分按同一比例缩小。保存值不变，窗口放大后自然恢复。
-    /// 可用宽度未知（<= 0）时原样返回。界面布局通过 `Columns.fit` 调用本函数。
-    pub fn fit(self, available: f32, name_min: f32) -> Self {
-        let w = self.clamped();
-        let sum = w.pid + w.cpu + w.memory + w.disk;
-        // 预算不足以容纳四列的下限时，各列取下限（窗口的最小宽度保证这种情况不会出现）。
-        let budget = (available - name_min).max(4.0 * Self::MIN);
-        if available <= 0.0 || sum <= budget {
-            return w;
-        }
-        let f = (budget - 4.0 * Self::MIN) / (sum - 4.0 * Self::MIN);
-        let s = |v: f32| Self::MIN + (v - Self::MIN) * f;
-        Self { pid: s(w.pid), cpu: s(w.cpu), memory: s(w.memory), disk: s(w.disk) }
-    }
-}
-
 impl Default for ColumnWidths {
     fn default() -> Self {
-        Self { pid: 76.0, cpu: 76.0, memory: 108.0, disk: 108.0 }
+        let [_, pid, cpu, memory, disk] = tables::PROCESS_COLUMNS.map(|s| s.default);
+        Self { pid, cpu, memory, disk }
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub window: Option<WindowRect>,
-    /// 进程详情窗口（#74）：宽、高与模块表五列宽度（名称 / 基址 / 大小 / 描述 / 公司）。
+    /// 进程详情窗口（#74）：宽、高。
     pub details_window: Option<DetailsWindow>,
     pub maximized: bool,
     /// 采样间隔：0 = 0.5 秒，1 = 1 秒，2 = 2 秒，3 = 暂停。
@@ -136,8 +107,10 @@ pub struct Settings {
     /// 性能页选中的资源实例 id（`cpu`、`memory`、`disk`、`network`……）。
     pub resource: String,
     pub columns: ColumnWidths,
+    /// 进程列表以外各表的列宽，只含用户改动过的表。
+    pub tables: Vec<(&'static str, tables::Table)>,
     /// 进程列表名称列的宽度：`None` 表示自动填满（默认）；用户拖过表头分隔线后固定为具体宽度，
-    /// 钳制到 [`NAME_WIDTH_MIN`]–[`NAME_WIDTH_MAX`]。存在 `columns.name`。
+    /// 不低于该列下限。存在 `columns.name`。
     pub name_width: Option<f32>,
     /// 进程列表是否显示 PID 列（默认隐藏，表头右键菜单切换）。存在 `columns.pid_shown`。
     pub show_pid: bool,
@@ -189,6 +162,7 @@ impl Default for Settings {
             page: 0,
             resource: "cpu".into(),
             columns: ColumnWidths::default(),
+            tables: Vec::new(),
             name_width: None,
             show_pid: false,
             details: details::default_shown(),
@@ -247,6 +221,7 @@ const KNOWN: &[&str] = &[
     "page",
     "resource",
     "columns",
+    "tables",
     "detail_columns",
     "always_on_top",
     "replace_taskmgr",
@@ -367,15 +342,34 @@ impl Settings {
             && let (Some(width), Some(height)) = (float(d, "width"), float(d, "height"))
             && width >= 200.0
             && height >= 100.0
-            && let Some(list) = d.get("columns").and_then(Value::as_array)
-            && list.len() == 5
         {
-            let mut widths = [0.0; 5];
-            for (slot, v) in widths.iter_mut().zip(list) {
-                *slot = v.as_f64().filter(|w| w.is_finite()).unwrap_or(0.0) as f32;
+            s.details_window = Some(DetailsWindow { width, height });
+            // 旧版把模块表的五个可调列存在这里，迁移到 `tables`（下面读到新字段时以新字段为准）。
+            if let Some(list) = d.get("columns").and_then(Value::as_array)
+                && list.len() == tables::LEGACY_MODULE_COLUMNS.len()
+                && let Some((id, mut table)) = tables::blank(tables::MODULES)
+            {
+                for (i, v) in tables::LEGACY_MODULE_COLUMNS.into_iter().zip(list) {
+                    let (spec, width) = &mut table.columns[i];
+                    if let Some(v) = v.as_f64().filter(|v| v.is_finite()) {
+                        *width = spec.clamp(v as f32);
+                    }
+                }
+                s.tables.push((id, table));
             }
-            if widths.iter().all(|w| (20.0..=2000.0).contains(w)) {
-                s.details_window = Some(DetailsWindow { width, height, widths });
+        }
+        if let Some(all) = o.get("tables").and_then(Value::as_object) {
+            s.tables.retain(|(id, _)| !all.contains_key(*id));
+            for (id, saved) in all.iter().filter_map(|(k, v)| Some((k, v.as_object()?))) {
+                let Some((id, mut table)) = tables::blank(id) else { continue };
+                table.auto = saved.get("auto").and_then(Value::as_bool).unwrap_or(true);
+                let widths = saved.get("widths").and_then(Value::as_object);
+                for (spec, width) in &mut table.columns {
+                    if let Some(v) = widths.and_then(|w| w.get(spec.id)).and_then(Value::as_f64).filter(|v| v.is_finite()) {
+                        *width = spec.clamp(v as f32);
+                    }
+                }
+                s.tables.push((id, table));
             }
         }
         if let Some(i) = int::<i32>(o, "interval_index")
@@ -411,24 +405,25 @@ impl Settings {
             s.resource = r.to_owned();
         }
         if let Some(c) = o.get("columns").and_then(Value::as_object) {
-            let get = |key: &str, default: f32| -> f32 {
-                match c.get(key).and_then(Value::as_f64) {
-                    Some(v) if v.is_finite() => (v as f32).clamp(ColumnWidths::MIN, ColumnWidths::MAX),
-                    _ => default,
+            // 早期版本允许更窄的列，读取时提到现在的下限。
+            let get = |spec: &tables::Spec| -> f32 {
+                match c.get(spec.id).and_then(Value::as_f64) {
+                    Some(v) if v.is_finite() => spec.clamp(v as f32),
+                    _ => spec.default,
                 }
             };
-            let d = ColumnWidths::default();
+            let [name, pid, cpu, memory, disk] = &tables::PROCESS_COLUMNS;
             s.columns = ColumnWidths {
-                pid: get("pid", d.pid),
-                cpu: get("cpu", d.cpu),
-                memory: get("memory", d.memory),
-                disk: get("disk", d.disk),
+                pid: get(pid),
+                cpu: get(cpu),
+                memory: get(memory),
+                disk: get(disk),
             };
             s.name_width = c
                 .get("name")
                 .and_then(Value::as_f64)
                 .filter(|v| v.is_finite() && *v > 0.0)
-                .map(|v| (v as f32).clamp(NAME_WIDTH_MIN, NAME_WIDTH_MAX));
+                .map(|v| name.clamp(v as f32));
             if let Some(b) = c.get("pid_shown").and_then(Value::as_bool) {
                 s.show_pid = b;
             }
@@ -503,7 +498,7 @@ impl Settings {
                     continue;
                 }
                 let width = match item.get("width").and_then(Value::as_f64) {
-                    Some(v) if v.is_finite() => (v as f32).clamp(details::MIN_WIDTH, details::MAX_WIDTH),
+                    Some(v) if v.is_finite() => details::spec(column).clamp(v as f32),
                     _ => details::default_width(column),
                 };
                 s.details.push(Shown { column, width });
@@ -531,8 +526,17 @@ impl Settings {
             let mut m = Map::new();
             m.insert("width".into(), number(d.width));
             m.insert("height".into(), number(d.height));
-            m.insert("columns".into(), Value::Array(d.widths.iter().map(|w| number(*w)).collect()));
             o.insert("details_window".into(), Value::Object(m));
+        }
+        if !self.tables.is_empty() {
+            let all = self.tables.iter().map(|(id, t)| {
+                let widths = t.columns.iter().map(|(spec, w)| (spec.id.to_owned(), number(*w))).collect();
+                let mut m = Map::new();
+                m.insert("auto".into(), t.auto.into());
+                m.insert("widths".into(), Value::Object(widths));
+                ((*id).to_owned(), Value::Object(m))
+            });
+            o.insert("tables".into(), Value::Object(all.collect()));
         }
         o.insert("interval_index".into(), self.interval_index.into());
         o.insert("view".into(), view_mode_name(self.view).into());
@@ -684,7 +688,7 @@ mod tests {
             descending: false,
             page: 1,
             resource: "network".into(),
-            columns: ColumnWidths { pid: 90.0, cpu: 64.5, memory: 140.0, disk: 200.0 },
+            columns: ColumnWidths { pid: 90.0, cpu: 94.5, memory: 140.0, disk: 200.0 },
             name_width: Some(310.5),
             show_pid: true,
             details: vec![
@@ -706,7 +710,14 @@ mod tests {
             run_history: vec!["notepad".into(), r#""C:\Program Files\x\a.exe" --flag"#.into()],
             history_window: Window::Min10,
             perf_sidebar_width: 333,
-            details_window: Some(DetailsWindow { width: 900.0, height: 500.0, widths: [100.0, 110.0, 90.0, 200.0, 160.0] }),
+            details_window: Some(DetailsWindow { width: 900.0, height: 500.0 }),
+            tables: [tables::MODULES, "services"]
+                .map(|id| {
+                    let (id, mut t) = tables::blank(id).unwrap();
+                    t.resize(1, 222.0, 900.0, None);
+                    (id, t)
+                })
+                .into(),
             extra: Map::new(),
         }
     }
@@ -831,12 +842,21 @@ mod tests {
         assert!(Settings { theme: 1, ..Settings::default() }.to_json().contains(r#""theme": "light""#));
         // 语言：缺字段 / 未知值按跟随系统，写出为字符串键。
         assert_eq!(Settings::default().details_window, None);
-        let d = parse(r#"{"details_window": {"width": 900, "height": 500, "columns": [100, 110, 90, 200, 160]}}"#).details_window.unwrap();
-        assert_eq!((d.width, d.widths[1]), (900.0, 110.0));
-        assert!(parse(r#"{"details_window": {"width": 900, "height": 500, "columns": [100, 110]}}"#).details_window.is_none());
-        assert!(parse(r#"{"details_window": {"width": 900, "height": 500, "columns": [1, 110, 90, 200, 160]}}"#).details_window.is_none());
-        let round = Settings { details_window: Some(d), ..Settings::default() };
-        assert_eq!(parse(&round.to_json()).details_window, Some(d));
+        // 旧版把模块表的五列宽度存在 details_window.columns，迁移后过窄的提到下限；窗口尺寸不受列宽影响。
+        let old = parse(r#"{"details_window": {"width": 900, "height": 500, "columns": [1, 170, 95, 200, 160]}}"#);
+        assert_eq!(old.details_window, Some(DetailsWindow { width: 900.0, height: 500.0 }));
+        let widths: Vec<f32> = old.tables[0].1.columns.iter().map(|c| c.1).collect();
+        assert_eq!((old.tables[0].0, widths), (tables::MODULES, vec![100.0, 320.0, 170.0, 95.0, 200.0, 160.0]));
+        let short = parse(r#"{"details_window": {"width": 900, "height": 500, "columns": [100, 110]}}"#);
+        assert!(short.details_window.is_some() && short.tables.is_empty());
+        let round = parse(&old.to_json());
+        assert_eq!((round.details_window, round.tables), (old.details_window, old.tables));
+        // 过窄、非法的列宽与未知的表、列。
+        let s = parse(r#"{"tables": {"nope": {}, "startup": {"auto": false, "widths": {"name": 1, "state": "x", "zzz": 5, "source": 9999}}}}"#);
+        assert_eq!(s.tables.len(), 1);
+        assert!(!s.tables[0].1.auto);
+        let widths: Vec<f32> = s.tables[0].1.columns.iter().map(|c| c.1).collect();
+        assert_eq!(widths, [140.0, 180.0, 80.0, tables::MAX_WIDTH]);
         assert_eq!(Settings::default().language, 0);
         assert_eq!(parse(r#"{"theme": "dark"}"#).language, 0);
         assert_eq!(parse(r#"{"language": "zh"}"#).language, 1);
@@ -916,7 +936,7 @@ mod tests {
         assert_eq!(
             s.details,
             vec![
-                Shown { column: DetailColumn::User, width: details::MAX_WIDTH },
+                Shown { column: DetailColumn::User, width: tables::MAX_WIDTH },
                 Shown { column: DetailColumn::Threads, width: details::default_width(DetailColumn::Threads) },
                 Shown { column: DetailColumn::Path, width: details::default_width(DetailColumn::Path) },
             ]
@@ -956,45 +976,6 @@ mod tests {
         assert_eq!(s.window, None);
     }
 
-    fn total(c: ColumnWidths) -> f32 {
-        c.pid + c.cpu + c.memory + c.disk
-    }
-
-    #[test]
-    fn 列宽在预算内时不变() {
-        let c = ColumnWidths::default();
-        assert_eq!(c.fit(1040.0 - 10.0, 180.0), c);
-        // 可用宽度未知时不约束。
-        let wide = ColumnWidths { pid: 480.0, cpu: 480.0, memory: 480.0, disk: 480.0 };
-        assert_eq!(wide.fit(0.0, 180.0), wide);
-    }
-
-    #[test]
-    fn 列宽超出预算时按比例缩小并保证名称列下限() {
-        let wide = ColumnWidths { pid: 480.0, cpu: 480.0, memory: 480.0, disk: 480.0 };
-        for available in [750.0f32, 800.0, 1000.0, 1500.0] {
-            let e = wide.fit(available, 180.0);
-            let budget = available - 180.0;
-            assert!(total(e) <= budget + 0.01, "{available}: {e:?}");
-            assert!((total(e) - budget).abs() < 0.01, "超出预算时应正好用满预算");
-            for v in [e.pid, e.cpu, e.memory, e.disk] {
-                assert!(v >= ColumnWidths::MIN);
-            }
-        }
-        // 各列按高出下限的部分等比缩小，大小次序不变。
-        let mixed = ColumnWidths { pid: 100.0, cpu: 100.0, memory: 400.0, disk: 480.0 };
-        let e = mixed.fit(760.0, 180.0);
-        assert!(e.memory > e.pid && e.disk > e.memory);
-        assert!(total(e) <= 580.01);
-    }
-
-    #[test]
-    fn 预算小于四列下限时取下限() {
-        let wide = ColumnWidths { pid: 300.0, cpu: 300.0, memory: 300.0, disk: 300.0 };
-        let e = wide.fit(100.0, 180.0);
-        assert_eq!(e, ColumnWidths { pid: 48.0, cpu: 48.0, memory: 48.0, disk: 48.0 });
-    }
-
     #[test]
     fn 超过_1_mb_的文件视为损坏() {
         let dir = temp_dir("big");
@@ -1018,9 +999,9 @@ mod tests {
         assert_eq!(s.interval_index, 1);
         assert_eq!(s.page, 0);
         assert_eq!(s.window, None);
-        assert_eq!(s.columns.pid, ColumnWidths::MIN);
-        assert_eq!(s.columns.cpu, ColumnWidths::MAX);
-        assert_eq!(s.columns.memory, ColumnWidths::MIN);
+        assert_eq!(s.columns.pid, tables::PROCESS_COLUMNS[1].min);
+        assert_eq!(s.columns.cpu, tables::MAX_WIDTH);
+        assert_eq!(s.columns.memory, tables::PROCESS_COLUMNS[3].min);
         let big = parse(r#"{"window": {"x": 99999999999, "y": 0, "width": 10, "height": 10}}"#);
         assert_eq!(big.window, None);
     }
@@ -1031,8 +1012,8 @@ mod tests {
         assert!(!Settings::default().to_json().contains(r#""name""#));
         let s = Settings { name_width: Some(260.0), ..Settings::default() };
         assert_eq!(parse(&s.to_json()).name_width, Some(260.0));
-        assert_eq!(parse(r#"{"columns": {"name": 5}}"#).name_width, Some(NAME_WIDTH_MIN));
-        assert_eq!(parse(r#"{"columns": {"name": 99999}}"#).name_width, Some(NAME_WIDTH_MAX));
+        assert_eq!(parse(r#"{"columns": {"name": 5}}"#).name_width, Some(tables::PROCESS_COLUMNS[0].min));
+        assert_eq!(parse(r#"{"columns": {"name": 99999}}"#).name_width, Some(tables::MAX_WIDTH));
         assert_eq!(parse(r#"{"columns": {"name": 0}}"#).name_width, None);
     }
 

@@ -1,0 +1,194 @@
+import { Palette } from "std-widgets.slint";
+import { Theme, Chevron } from "theme.slint";
+import { TipBox } from "controls.slint";
+
+// 所有列表共用的表头、列宽与单元格。各列的下限、默认宽度和铺满规则只在 Rust 侧的 tables.rs 定义。
+//
+// 用法：页面声明 `property <TableLayout> table: Tables.layout("表名", 页面宽度, -1, Tables.revision);`，
+// 表头用 TableHeader 包住一组 ColumnHeader，行宽取 `table.row-width`，单元格宽取 `table.widths[列序号]`。
+
+// 一张表在当前页面宽度下的布局。hidden 为暂时隐藏的列序号（没有则为 -1）。
+export struct TableLayout {
+    name: string,
+    page-width: length,
+    hidden: int,
+    widths: [length],
+    row-width: length,
+}
+
+export global Tables {
+    // 列宽改动后由 Rust 递增，让依赖它的布局重新计算。
+    in-out property <int> revision;
+    // 参数：表名、页面宽度、隐藏的列序号、revision。
+    pure callback layout(string, length, int, int) -> TableLayout;
+    // 拖动第 i 列的分隔线到目标宽度；双击分隔线恢复。
+    callback resize(TableLayout, int, length);
+    callback reset(TableLayout, int);
+}
+
+// 一个列标题：点击排序，右边缘的分隔线调本列宽度。
+export component ColumnHeader inherits Rectangle {
+    in property <TableLayout> table;
+    in property <int> column;
+    in property <string> text;
+    in property <bool> active;
+    in property <bool> descending;
+    // 数值列右对齐，文字列左对齐。
+    in property <bool> right;
+    // 进程页的两行表头（#96）：`total` 为该列的整机占用（如“37%”），空串表示该列没有总量。
+    in property <bool> two-line: false;
+    in property <string> total;
+    callback clicked;
+    // 右键按下：参数为指针的窗口坐标，由页面弹出列选择菜单。
+    callback context-menu(length, length);
+
+    // 按下分隔线时指针的窗口横坐标与当时的列宽。按指针的绝对位移求目标宽度：
+    // 横向滚动时列的左边缘不一定跟随指针移动，按相对按下点的偏移累加会失控。
+    property <length> drag-from;
+    property <length> drag-width;
+    property <TextHorizontalAlignment> align: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+
+    width: root.table.widths[root.column];
+    background: touch.has-hover ? Theme.hover : transparent;
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.context-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: root.two-line ? 4px : 0px;
+        padding-bottom: root.two-line ? 6px : 0px;
+        // 两行表头（进程页，#96）：上行大号整机占用，下行列名；没有总量的列上行留空，列名仍与其他列对齐。
+        if root.two-line: HorizontalLayout {
+            height: 22px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.total;
+                horizontal-alignment: root.align;
+                vertical-alignment: bottom;
+                font-size: 17px;
+                color: Palette.foreground;
+                overflow: elide;
+            }
+            // 右对齐时与下行列名的右缘对齐：让出排序箭头的宽度与间距。
+            Rectangle {
+                width: root.right ? 14px : 0px;
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: root.text;
+                horizontal-stretch: 1;
+                horizontal-alignment: root.align;
+                vertical-alignment: center;
+                font-size: 12px;
+                font-weight: root.active ? 600 : 400;
+                color: root.active ? Palette.foreground : Theme.subtle-text;
+                overflow: elide;
+            }
+
+            // 箭头固定 10px 高，直接放进布局会把这一行的最大高度限制成 10px，
+            // 单行表头的列名就贴到顶部；套一层不限高的 Rectangle 让这一行撑满表头高度。
+            Rectangle {
+                width: 10px;
+                Chevron {
+                    y: (parent.height - self.height) / 2;
+                    direction: root.descending ? 0 : 1;
+                    stroke: root.active ? Theme.subtle-text : transparent;
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        x: root.width - 5px;
+        width: 8px;
+        Rectangle {
+            x: 3px;
+            y: 8px;
+            width: 1px;
+            height: parent.height - 16px;
+            background: grip.has-hover || grip.pressed ? Palette.accent-background : Theme.divider;
+        }
+
+        grip := TouchArea {
+            mouse-cursor: col-resize;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    root.drag-from = self.absolute-position.x + self.mouse-x;
+                    root.drag-width = root.width;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    Tables.resize(root.table, root.column, root.drag-width + self.absolute-position.x + self.mouse-x - root.drag-from);
+                }
+            }
+            double-clicked => {
+                Tables.reset(root.table, root.column);
+            }
+        }
+    }
+}
+
+// 表头容器：与列表一起横向滚动。显式的 x/width 让表头的尺寸约束不传给页面。
+export component TableHeader inherits Rectangle {
+    in property <TableLayout> table;
+    in property <length> scroll-x;
+    clip: true;
+    HorizontalLayout {
+        x: root.scroll-x;
+        y: 0px;
+        width: root.table.row-width;
+        height: parent.height;
+        alignment: start;
+        @children
+    }
+}
+
+// 文字单元格：左缘或右缘与列标题对齐，放不下时用省略号（数值不能截成看似完整的残缺数字）。
+export component TableCell inherits Rectangle {
+    in property <TableLayout> table;
+    in property <int> column;
+    in property <string> text;
+    in property <bool> right;
+    in property <color> ink: Palette.foreground;
+    // 文字放不下时的悬停提示；空串不提示。
+    in property <string> tip;
+    // 首列图标：文字向右让出图标的位置。
+    in property <bool> has-icon;
+    in property <image> icon;
+    private property <length> start: root.right ? 4px : root.has-icon ? 34px : 10px;
+
+    width: root.table.widths[root.column];
+    if root.tip != "" && label.preferred-width > label.width: Tooltip {
+        TipBox { text: root.tip; }
+    }
+    if root.has-icon: Image {
+        x: 10px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        source: root.icon;
+        image-fit: contain;
+    }
+    label := Text {
+        x: root.start;
+        width: max(0px, parent.width - root.start - (root.right ? 24px : 10px));
+        height: parent.height;
+        text: root.text;
+        horizontal-alignment: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+        vertical-alignment: center;
+        overflow: elide;
+        color: root.ink;
+    }
+}

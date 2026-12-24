@@ -140,9 +140,9 @@ fn active_gpus_column_is_independent_and_restores_width_and_sort() {
     assert!(!choices.row_data(i).unwrap().shown);
     cols.invoke_toggle_detail(i as i32);
     assert!(matches!(commands.try_recv(), Ok(Command::ActiveGpus(true))));
-    assert_eq!(cols.get_extra().row_data(0).unwrap().width, 300.0);
-    assert_eq!(cols.get_gpu_index(), -1);
-    cols.invoke_resize_detail(0, 382.0);
+    let layout = || crate::screenshot::table_layout(&ui, "process");
+    assert_eq!(layout().widths.row_data(5), Some(300.0));
+    ui.global::<crate::Tables>().invoke_resize(layout(), 5, 382.0);
     ui.invoke_sort_by(sort_index(SortKey::Detail(ActiveGpus)));
     assert!(ui.get_sort_descending(), "首次点击优先显示有负载的进程");
     let state = c.state.borrow();
@@ -432,9 +432,9 @@ fn first_offscreen_action_only_reveals_and_clearing_filter_preserves_identity() 
     assert_eq!(c.selected_process().unwrap().0.pid, 90);
 
     // 横向滚走名称后，Delete 也必须先定位，长按触发的重复事件不能继续执行。
-    let columns = ui.global::<Columns>();
-    columns.set_name(240.0);
-    columns.set_cpu(800.0);
+    for (i, width) in [(0, 240.0), (2, 800.0)] {
+        ui.global::<crate::Tables>().invoke_resize(crate::screenshot::table_layout(&ui, "process"), i, width);
+    }
     draw();
     let position = slint::LogicalPosition::new(500.0, 320.0);
     ui.window().dispatch_event(WindowEvent::PointerMoved { position });
@@ -449,6 +449,70 @@ fn first_offscreen_action_only_reveals_and_clearing_filter_preserves_identity() 
     assert_eq!(requests.get(), 1);
     ui.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Delete.into() });
     assert_eq!(requests.get(), 2);
+}
+
+/// 四个主页面共用一套表头：真实拖动每条分隔线都停在下限，双击伸缩列恢复铺满，重启后保留。
+#[test]
+fn every_page_table_stops_at_minimum_and_survives_restart() {
+    use crate::screenshot::{drag_all_narrow, table_layout};
+    use slint::platform::WindowEvent;
+    let (ui, c, _commands) = fixture();
+    ui.window().set_size(slint::LogicalSize::new(1080.0, 700.0));
+    let cols = ui.global::<Columns>();
+    cols.set_show_pid(true);
+    for i in [2, 5, 13] {
+        cols.invoke_toggle_detail(i);
+    }
+    for (page, name) in [(0, "process"), (3, "startup"), (4, "services"), (5, "connections")] {
+        ui.set_page(page);
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        ui.window().take_snapshot().unwrap();
+        let full = table_layout(&ui, name);
+        assert!((full.row_width - full.page_width).abs() < 0.01, "{name} 初始应铺满且不横向滚动");
+        assert_eq!(drag_all_narrow(&ui, name), c.column_mins(name), "{name}");
+        ui.window().take_snapshot().unwrap();
+    }
+    // 保存后由新的设置恢复。
+    let mut saved = Settings::default();
+    saved.tables = c.tables.borrow().changed();
+    assert_eq!(saved.tables.len(), 3);
+    let mut again = Tables::default();
+    again.restore(&Settings::parse(&saved.to_json()).0.tables);
+    for name in ["startup", "services", "connections"] {
+        assert_eq!(again.get(name), c.tables.borrow().get(name));
+    }
+    ui.global::<crate::Tables>().invoke_reset(table_layout(&ui, "connections"), 0);
+    let full = table_layout(&ui, "connections");
+    assert!((full.row_width - full.page_width).abs() < 0.01);
+    assert!(full.widths.row_data(0).unwrap() > 130.0);
+}
+
+/// 详情窗口是独立窗口，它的三张表也由控制器的同一份列宽驱动。
+#[test]
+fn details_window_tables_share_column_widths() {
+    use slint::platform::{PointerEventButton::Left, WindowEvent};
+    let (_ui, c, _commands) = fixture();
+    c.open_details(p(std::process::id(), 0, "self").key, "self".into());
+    let guard = c.details.window.borrow();
+    let w = guard.as_ref().unwrap();
+    w.window().set_size(slint::LogicalSize::new(1300.0, 560.0));
+    for (tab, name, y) in [(0, "modules", 90.0), (1, "threads", 90.0), (2, "handles", 130.0)] {
+        w.set_tab(tab);
+        w.set_error("".into());
+        w.window().dispatch_event(WindowEvent::PointerExited);
+        w.window().take_snapshot().unwrap();
+        let widths = || c.tables.borrow().get(name).unwrap().widths(1300.0, None);
+        for i in 0..widths().len() {
+            let x = widths()[..=i].iter().sum::<f32>() - 2.0;
+            let at = |x: f32| slint::LogicalPosition::new(x, y);
+            w.window().dispatch_event(WindowEvent::PointerMoved { position: at(x) });
+            w.window().dispatch_event(WindowEvent::PointerPressed { position: at(x), button: Left });
+            w.window().dispatch_event(WindowEvent::PointerMoved { position: at(x - 3000.0) });
+            w.window().dispatch_event(WindowEvent::PointerReleased { position: at(x - 3000.0), button: Left });
+        }
+        assert_eq!(widths(), c.column_mins(name), "{name}");
+        w.window().take_snapshot().unwrap();
+    }
 }
 
 #[test]
@@ -539,6 +603,9 @@ fn module_paths_render_across_column_widths() {
     use slint::platform::{WindowEvent, update_timers_and_animations};
     crate::toolbar_fit::init_headless();
     let w = ProcessDetailsWindow::new().unwrap();
+    let g = w.global::<crate::Tables>();
+    g.on_layout(|name, page, hidden, _| columns::layout_of(&Tables::default(), name, page, hidden));
+    g.set_revision(1);
     let rows = [("plugins", "a.dll"), ("another", "a.dll"), ("plugins", "module-with-a-very-long-name.dll")].map(|(folder, name)| ModuleRow {
         name: name.into(),
         path: format!(r"C:\Program Files\Example Application\{folder}\{name}").into(),

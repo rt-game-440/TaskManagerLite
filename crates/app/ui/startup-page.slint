@@ -1,7 +1,7 @@
 import { Button, Palette, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ShieldIcon } from "controls.slint";
-import { HeaderCell } from "process-page.slint";
+import { ColumnHeader, TableCell, TableHeader, TableLayout, Tables } from "table.slint";
 export struct StartupRow { icon: image, name: string, publisher: string, source: string, command: string, enabled: bool, admin: bool }
 export global StartupData {
     in property <[StartupRow]> rows;
@@ -20,11 +20,8 @@ export global StartupData {
     callback toggle();
     callback sort(int);
 }
-component Cell inherits Rectangle {
-    in property <string> text;
-    Text { x: 10px; width: parent.width - 20px; height: 100%; text: root.text; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
-}
 export component StartupPage inherits Rectangle {
+    private property <TableLayout> table: Tables.layout("startup", root.width, -1, Tables.revision);
     private property <int> hovered: -1;
     private property <length> hover-y;
     private property <bool> show-tip;
@@ -37,43 +34,45 @@ export component StartupPage inherits Rectangle {
         Rectangle {
             height: 34px;
             background: Theme.surface-raised;
-            HorizontalLayout {
-                padding-left: 10px; padding-right: 10px; spacing: 0px;
-                HeaderCell { text: @tr("名称"); horizontal-stretch: 1; align: left; resizable: false; active: StartupData.sort-key == 0; descending: StartupData.descending; clicked => { StartupData.sort(0); } }
-                HeaderCell { text: @tr("发布者"); width: 180px; align: left; resizable: false; active: StartupData.sort-key == 1; descending: StartupData.descending; clicked => { StartupData.sort(1); } }
-                HeaderCell { text: @tr("状态"); width: 80px; align: left; resizable: false; active: StartupData.sort-key == 2; descending: StartupData.descending; clicked => { StartupData.sort(2); } }
-                HeaderCell { text: @tr("来源"); width: 200px; align: left; resizable: false; active: StartupData.sort-key == 3; descending: StartupData.descending; clicked => { StartupData.sort(3); } }
+            TableHeader {
+                width: 100%; height: 100%;
+                table: root.table; scroll-x: list.content-x;
+                ColumnHeader { table: root.table; column: 0; text: @tr("名称"); active: StartupData.sort-key == 0; descending: StartupData.descending; clicked => { StartupData.sort(0); } }
+                ColumnHeader { table: root.table; column: 1; text: @tr("发布者"); active: StartupData.sort-key == 1; descending: StartupData.descending; clicked => { StartupData.sort(1); } }
+                ColumnHeader { table: root.table; column: 2; text: @tr("状态"); active: StartupData.sort-key == 2; descending: StartupData.descending; clicked => { StartupData.sort(2); } }
+                ColumnHeader { table: root.table; column: 3; text: @tr("来源"); active: StartupData.sort-key == 3; descending: StartupData.descending; clicked => { StartupData.sort(3); } }
             }
         }
-        if StartupData.no-match: Text {
-            text: @tr("没有匹配的启动项");
-            color: Theme.subtle-text;
-            font-size: 14px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        Rectangle {
             vertical-stretch: 1;
-        }
-        if !StartupData.no-match: ListView {
-            vertical-stretch: 1;
-            content-width: self.visible-width;
-            for row[i] in StartupData.rows: Rectangle {
-                height: Theme.row-height;
-                background: StartupData.selected == i ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
-                HorizontalLayout {
-                    padding-left: 10px; padding-right: 10px; spacing: 0px;
-                    Image { y: (parent.height - self.height) / 2; width: 16px; height: 16px; source: row.icon; image-fit: contain; }
-                    Cell { text: row.name; horizontal-stretch: 1; }
-                    Cell { text: row.publisher == "" ? @tr("未知") : row.publisher; width: 180px; }
-                    Cell { text: row.enabled ? @tr("已启用") : @tr("已禁用"); width: 80px; }
-                    Cell { text: row.source; width: 200px; }
-                }
-                touch := TouchArea {
-                    clicked => { StartupData.selected = i; StartupData.refresh(); }
-                    changed has-hover => {
-                        if self.has-hover { root.hovered = i; root.hover-y = self.absolute-position.y - root.absolute-position.y + self.height; }
-                        else if root.hovered == i { root.hovered = -1; }
+            list := ListView {
+                content-width: root.table.row-width;
+                for row[i] in StartupData.rows: Rectangle {
+                    width: root.table.row-width;
+                    height: Theme.row-height;
+                    background: StartupData.selected == i ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+                    HorizontalLayout {
+                        alignment: start;
+                        TableCell { table: root.table; column: 0; text: row.name; has-icon: true; icon: row.icon; }
+                        TableCell { table: root.table; column: 1; text: row.publisher == "" ? @tr("未知") : row.publisher; }
+                        TableCell { table: root.table; column: 2; text: row.enabled ? @tr("已启用") : @tr("已禁用"); }
+                        TableCell { table: root.table; column: 3; text: row.source; }
+                    }
+                    touch := TouchArea {
+                        clicked => { StartupData.selected = i; StartupData.refresh(); }
+                        changed has-hover => {
+                            if self.has-hover { root.hovered = i; root.hover-y = self.absolute-position.y - root.absolute-position.y + self.height; }
+                            else if root.hovered == i { root.hovered = -1; }
+                        }
                     }
                 }
+            }
+            if StartupData.no-match: Text {
+                text: @tr("没有匹配的启动项");
+                color: Theme.subtle-text;
+                font-size: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
         Rectangle {

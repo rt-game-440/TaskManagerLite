@@ -117,7 +117,7 @@ try {
   "sort": { "key": "memory", "descending": false },
   "page": 1,
   "resource": "network",
-  "columns": { "pid": 90, "cpu": 64, "memory": 140, "disk": 200 },
+  "columns": { "pid": 90, "cpu": 94, "memory": 140, "disk": 200 },
   "future_field": { "keep": [1, 2, 3] }
 }
 '@ | Set-Content -Encoding utf8 $settingsFile
@@ -139,7 +139,7 @@ try {
     Check ($s.sort.key -eq 'memory' -and $s.sort.descending -eq $false) '排序 = 内存升序'
     Check ($s.page -eq 1) '页面 = 性能'
     Check ($s.resource -eq 'network') '首个快照之后性能页选中的资源仍是 network（退出时从选中项读取）'
-    Check ($s.columns.pid -eq 90 -and $s.columns.cpu -eq 64 -and $s.columns.memory -eq 140 -and $s.columns.disk -eq 200) '列宽一致'
+    Check ($s.columns.pid -eq 90 -and $s.columns.cpu -eq 94 -and $s.columns.memory -eq 140 -and $s.columns.disk -eq 200) '列宽一致'
     Check ($s.future_field.keep.Count -eq 3) '未知字段被保留'
     Check (@(Get-ChildItem $dir -Filter *.tmp).Count -eq 0) "没有残留临时文件"
 
@@ -330,6 +330,19 @@ try {
         $got = (Get-Content $settingsFile -Raw | ConvertFrom-Json).perf_sidebar_width
         Check ($got -eq $case.Want) "$($case.In) 写回 perf_sidebar_width = $($case.Want)，实际 $got"
     }
+
+    '== 5g4. 各列表的列宽：读入后写回，过窄的提到该列下限；旧版模块表列宽迁移到新字段 =='
+    $dir = New-Dir 'tables'
+    $settingsFile = Join-Path $dir 'settings.json'
+    '{ "columns": { "pid": 48, "cpu": 48, "memory": 48, "disk": 48, "name": 100 }, "details_window": { "width": 900, "height": 500, "columns": [60, 170, 50, 200, 160] }, "tables": { "services": { "auto": false, "widths": { "name": 20, "display": 333 } } } }' | Set-Content -Encoding utf8 $settingsFile
+    Close-App (Start-App $dir)
+    $s = Get-Content $settingsFile -Raw | ConvertFrom-Json
+    $c = $s.columns
+    Check ($c.name -eq 160 -and $c.pid -eq 76 -and $c.cpu -eq 80 -and $c.memory -eq 100 -and $c.disk -eq 104) "进程页过窄的列提到下限，实际 $($c.name),$($c.pid),$($c.cpu),$($c.memory),$($c.disk)"
+    $w = $s.tables.services.widths
+    Check (-not $s.tables.services.auto -and $w.name -eq 100 -and $w.display -eq 333) "服务页列宽保留，实际 $($w.name),$($w.display)"
+    $w = $s.tables.modules.widths
+    Check ($w.name -eq 100 -and $w.base -eq 170 -and $w.size -eq 80) "旧版模块表列宽已迁移，实际 $($w.name),$($w.base),$($w.size)"
 
     '== 5h. 详细信息列：顺序、宽度与按详细信息列排序被恢复并写回；排序列未显示时回到默认排序 =='
     $dir = New-Dir 'details'

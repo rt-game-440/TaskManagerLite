@@ -26,7 +26,7 @@ use tml_core::handles::{self, Handle, HandleNamer, NameResult};
 /// 详情窗口的运行状态。
 #[derive(Default)]
 pub(super) struct DetailsState {
-    window: RefCell<Option<ProcessDetailsWindow>>,
+    pub(super) window: RefCell<Option<ProcessDetailsWindow>>,
     target: Cell<Option<ProcessKey>>,
     name: RefCell<String>,
     timer: slint::Timer,
@@ -83,8 +83,8 @@ impl super::Controller {
             if theme != 0 {
                 w.invoke_set_theme(theme);
             }
+            self.bind_tables(&w.global::<crate::Tables>());
             if let Some(s) = self.settings.borrow().details_window {
-                w.set_widths(ModelRc::new(VecModel::from(s.widths.iter().map(|v| *v as f32).collect::<Vec<_>>())));
                 w.window().set_size(slint::LogicalSize::new(s.width, s.height));
             }
             let c = Rc::downgrade(self);
@@ -105,12 +105,6 @@ impl super::Controller {
                     && let Some(w) = c.details.window.borrow().as_ref()
                 {
                     c.show_handles(w);
-                }
-            });
-            let c = Rc::downgrade(self);
-            w.on_resized_column(move || {
-                if let Some(c) = c.upgrade() {
-                    c.remember_details_layout();
                 }
             });
             let c = Rc::downgrade(self);
@@ -182,19 +176,14 @@ impl super::Controller {
         self.log.borrow_mut().line("详情窗口 关闭".to_string());
     }
 
-    /// 把窗口大小与列宽写进设置。
+    /// 把窗口大小写进设置，并保存（列宽随设置一起保存）。
     fn remember_details_layout(&self) {
         let d = &self.details;
         let guard = d.window.borrow();
         let Some(w) = guard.as_ref() else { return };
         let size = w.window().size().to_logical(w.window().scale_factor());
-        let model = w.get_widths();
-        let mut widths = [0f32; 5];
-        for (i, slot) in widths.iter_mut().enumerate() {
-            *slot = model.row_data(i).unwrap_or(100.0);
-        }
         self.settings.borrow_mut().details_window =
-            Some(DetailsWindow { width: size.width, height: size.height, widths });
+            Some(DetailsWindow { width: size.width, height: size.height });
         self.save_settings();
     }
 

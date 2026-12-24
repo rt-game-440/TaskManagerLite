@@ -24,18 +24,9 @@ export struct ProcRow {
     active-gpus-tip: string,
 }
 
-// 进程列表各数值列的有效宽度。
-export struct ColumnLayout {
-    pid: length,
-    cpu: length,
-    memory: length,
-    disk: length,
-}
-
 // 显示中的一个“详细信息”列。
 export struct DetailHeader {
     title: string,
-    width: length,
     // 数值列右对齐，文字列左对齐。
     right: bool,
     active-gpus: bool,
