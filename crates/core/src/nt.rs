@@ -249,7 +249,7 @@ fn thread_start(pid: u32, t: &SystemExtendedThreadInfo) -> Option<usize> {
         return Some(t.win32_start_address);
     }
     let handle = unsafe { OpenThread(THREAD_QUERY_INFORMATION, false, t.base.unique_thread as u32) }.ok()?;
-    let thread = crate::control::OwnedHandle::from_raw(handle);
+    let thread = crate::win::OwnedHandle::from_raw(handle);
     if unsafe { GetProcessIdOfThread(thread.raw()) } != pid {
         return None;
     }

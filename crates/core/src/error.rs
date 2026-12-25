@@ -24,6 +24,13 @@ impl SystemError {
         }
     }
 
+    /// 写入日志用的系统错误码：Win32 错误码或 HRESULT；0 表示未知。
+    pub fn code(&self) -> i32 {
+        match self {
+            Self::Win32(code) | Self::Other { code, .. } => *code,
+        }
+    }
+
     /// 是否为“拒绝访问”（`ERROR_ACCESS_DENIED`）。
     pub fn is_access_denied(&self) -> bool {
         self.win32_code() == Some(5)
@@ -63,9 +70,12 @@ impl std::error::Error for SystemError {}
 /// 通过 UAC 启动提权子进程并等待结果时的失败。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ElevationError {
-    /// 启动、等待提权子进程的系统调用失败（含用户在 UAC 中取消），或子进程以非零退出码结束
-    /// （约定退出码即 Win32 错误码）。
+    /// 用户在 UAC 提示中取消。
+    Cancelled,
+    /// 启动、等待提权子进程的系统调用失败，或子进程以 Win32 错误码结束。
     System(SystemError),
+    /// 子进程异常退出（NTSTATUS），或以认不出的专用退出码结束。附退出码。
+    ChildFailed(u32),
     /// 提权子进程没有返回句柄。
     NoHandle,
     /// 等待提权子进程超时，结果未知。
@@ -75,7 +85,9 @@ pub enum ElevationError {
 impl fmt::Display for ElevationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Cancelled => f.write_str("elevation cancelled"),
             Self::System(e) => write!(f, "elevated child failed: {e}"),
+            Self::ChildFailed(c) => write!(f, "elevated child failed (exit code {c:#010X})"),
             Self::NoHandle => f.write_str("elevated child returned no handle"),
             Self::Timeout => f.write_str("timed out waiting for elevated child"),
         }

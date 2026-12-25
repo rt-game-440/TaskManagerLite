@@ -11,13 +11,12 @@ use slint::{
     SharedPixelBuffer, Timer,
 };
 
-use crate::controller::SERVICES_PAGE;
 use crate::{AffinityData, AppWindow, Columns, CpuData, MiniWindow, ProcessMenu, ServiceData, SettingsData, TableLayout, Tables};
 
 type Step = (&'static str, fn(&AppWindow));
 
 const STEPS: &[Step] = &[
-    ("00-启动项-深色", |ui| { ui.set_page(3); }),
+    ("00-启动项-深色", |ui| { ui.set_page(crate::Page::Startup); }),
     ("00b-启动项-浅色", |ui| {
         let data = ui.global::<crate::StartupData>();
         assert!(!data.get_busy(), "启动项应已读取完毕");
@@ -30,7 +29,7 @@ const STEPS: &[Step] = &[
     ("00b1-启动项-命令行悬停", |_| {}),
     ("00b2-启动项-命令行悬停-深色", |ui| { ui.invoke_set_dark(true); }),
     ("00c-启动项-窄窗口", |ui| { ui.window().dispatch_event(WindowEvent::PointerExited); resize(ui, 760.0, 600.0); }),
-    ("00e-服务-窄窗口", |ui| { ui.set_page(SERVICES_PAGE); }),
+    ("00e-服务-窄窗口", |ui| { ui.set_page(crate::Page::Services); }),
     ("00e1-服务-深色", |ui| { resize(ui, 1080.0, 700.0); }),
     ("00e2-服务-浅色选中悬停", |ui| {
         let data = ui.global::<crate::ServiceData>();
@@ -46,7 +45,7 @@ const STEPS: &[Step] = &[
         ui.window().dispatch_event(WindowEvent::PointerExited);
         ui.global::<crate::ServiceData>().invoke_sort(3);
     }),
-    ("00d-启动项-恢复", |ui| { resize(ui, 1080.0, 700.0); ui.invoke_set_dark(true); ui.set_page(0); }),
+    ("00d-启动项-恢复", |ui| { resize(ui, 1080.0, 700.0); ui.invoke_set_dark(true); ui.set_page(crate::Page::Processes); }),
     ("01-进程列表-深色", |_| {}),
     ("02-树形与搜索-深色", |ui| {
         ui.set_view_mode(1);
@@ -59,7 +58,7 @@ const STEPS: &[Step] = &[
         ui.invoke_view_changed(0);
         ui.set_filter("".into());
         ui.invoke_filter_edited("".into());
-        ui.set_page(1);
+        ui.set_page(crate::Page::Performance);
         ui.invoke_resource_selected("cpu".into());
     }),
     ("03b-性能CPU逻辑处理器-深色", |ui| {
@@ -101,19 +100,19 @@ const STEPS: &[Step] = &[
         }
     }),
     ("06-结束进程树确认-深色", |ui| {
-        ui.set_page(0);
+        ui.set_page(crate::Page::Processes);
         ui.set_confirm_name("chrome.exe".into());
         ui.set_confirm_descendants(12);
         ui.set_confirm_critical(false);
-        ui.set_confirm_kind(2);
+        ui.set_confirm_kind(crate::ConfirmKind::Tree);
     }),
     ("07-进程列表-浅色", |ui| {
-        ui.set_confirm_kind(0);
+        ui.set_confirm_kind(crate::ConfirmKind::None);
         ui.invoke_set_dark(false);
     }),
     ("08-性能CPU-浅色", |ui| {
         ui.global::<CpuData>().set_per_core(false);
-        ui.set_page(1);
+        ui.set_page(crate::Page::Performance);
         ui.invoke_resource_selected("cpu".into());
     }),
     ("08b-性能CPU逻辑处理器-浅色", |ui| {
@@ -122,7 +121,7 @@ const STEPS: &[Step] = &[
     // 用真实的指针事件拖动列的右边缘：“内存”加宽 60，“CPU”往左拖过头时停在下限。
     ("09-列宽拖动-深色", |ui| {
         ui.invoke_set_dark(true);
-        ui.set_page(0);
+        ui.set_page(crate::Page::Processes);
         let before = table_layout(ui, "process").widths;
         drag_column(ui, "process", 3, 60.0);
         drag_column(ui, "process", 2, -2000.0);
@@ -147,7 +146,7 @@ const STEPS: &[Step] = &[
     ("12-性能内存-浅色", |ui| {
         resize(ui, 1080.0, 700.0);
         ui.invoke_set_dark(false);
-        ui.set_page(1);
+        ui.set_page(crate::Page::Performance);
         ui.invoke_resource_selected("memory".into());
     }),
     ("13-性能内存-深色-最小尺寸760x480", |ui| {
@@ -178,7 +177,7 @@ const STEPS: &[Step] = &[
     ("16-进程图标-chrome-深色", |ui| {
         resize(ui, 1080.0, 700.0);
         ui.invoke_set_dark(true);
-        ui.set_page(0);
+        ui.set_page(crate::Page::Processes);
         ui.set_filter("chrome".into());
         ui.invoke_filter_edited("chrome".into());
     }),
@@ -200,7 +199,7 @@ const STEPS: &[Step] = &[
         ui.invoke_set_dark(true);
         ui.set_filter("".into());
         ui.invoke_filter_edited("".into());
-        ui.set_page(1);
+        ui.set_page(crate::Page::Performance);
         ui.invoke_resource_selected("cpu".into());
         ui.global::<CpuData>().set_per_core(false);
         resize(ui, 760.0, 480.0);
@@ -245,7 +244,7 @@ const STEPS: &[Step] = &[
         ui.set_filter("".into());
         ui.invoke_filter_edited("".into());
         ui.global::<Tables>().invoke_reset(table_layout(ui, "process"), 0);
-        ui.set_page(0);
+        ui.set_page(crate::Page::Processes);
         ui.set_view_mode(2);
         ui.invoke_view_changed(2);
     }),
@@ -277,52 +276,52 @@ const STEPS: &[Step] = &[
     }),
     // 工具栏在窄窗口下的收缩。提权状态显式设置，不依赖运行者的权限（未提权才有“以管理员身份重启”）。
     ("33-工具栏-进程-未提权-深色-760x600", |ui| {
-        toolbar(ui, 0, false, true, 760.0)
+        toolbar(ui, crate::Page::Processes, false, true, 760.0)
     }),
     ("34-工具栏-进程-未提权-深色-900x600", |ui| {
-        toolbar(ui, 0, false, true, 900.0)
+        toolbar(ui, crate::Page::Processes, false, true, 900.0)
     }),
     ("35-工具栏-进程-未提权-深色-1000x600", |ui| {
-        toolbar(ui, 0, false, true, 1000.0)
+        toolbar(ui, crate::Page::Processes, false, true, 1000.0)
     }),
     ("36-工具栏-进程-未提权-深色-1080x600", |ui| {
-        toolbar(ui, 0, false, true, 1080.0)
+        toolbar(ui, crate::Page::Processes, false, true, 1080.0)
     }),
     ("37-工具栏-进程-已提权-深色-760x600", |ui| {
-        toolbar(ui, 0, true, true, 760.0)
+        toolbar(ui, crate::Page::Processes, true, true, 760.0)
     }),
     ("38-工具栏-进程-已提权-深色-1000x600", |ui| {
-        toolbar(ui, 0, true, true, 1000.0)
+        toolbar(ui, crate::Page::Processes, true, true, 1000.0)
     }),
     ("39-工具栏-性能-未提权-深色-760x600", |ui| {
-        toolbar(ui, 1, false, true, 760.0)
+        toolbar(ui, crate::Page::Performance, false, true, 760.0)
     }),
     ("40-工具栏-进程-未提权-浅色-760x600", |ui| {
-        toolbar(ui, 0, false, false, 760.0)
+        toolbar(ui, crate::Page::Processes, false, false, 760.0)
     }),
     ("41-工具栏-进程-未提权-浅色-900x600", |ui| {
-        toolbar(ui, 0, false, false, 900.0)
+        toolbar(ui, crate::Page::Processes, false, false, 900.0)
     }),
     // 顶栏只放页面标题与本页操作；提权入口在设置页“常规”里。
     ("42-设置页-未提权-深色-1080x600", |ui| {
-        toolbar(ui, 2, false, true, 1080.0)
+        toolbar(ui, crate::Page::Settings, false, true, 1080.0)
     }),
     ("43-设置页-已提权-浅色-1080x600", |ui| {
-        toolbar(ui, 2, true, false, 1080.0)
+        toolbar(ui, crate::Page::Settings, true, false, 1080.0)
     }),
     // 状态栏右侧的暂停 / 继续：已暂停时左侧多“已暂停刷新”，按钮换成“继续刷新”。
     ("44-状态栏-已暂停-深色-1080x600", |ui| {
-        toolbar(ui, 0, false, true, 1080.0);
+        toolbar(ui, crate::Page::Processes, false, true, 1080.0);
         ui.set_interval_index(3);
     }),
     ("45-工具栏-连接-深色-760x600", |ui| {
         ui.set_interval_index(1);
-        toolbar(ui, 5, false, true, 760.0)
+        toolbar(ui, crate::Page::Connections, false, true, 760.0)
     }),
     // 详细信息列：依次勾选状态、用户名、句柄、线程、描述、映像路径、命令行（按勾选顺序追加在最右），
     // 总宽超出窗口，表格横向滚动。静态信息由后台读取，下一步再截图，等结果到达。
     ("49-详细信息列-读取中-深色", |ui| {
-        toolbar(ui, 0, false, true, 1080.0);
+        toolbar(ui, crate::Page::Processes, false, true, 1080.0);
         resize(ui, 1080.0, 700.0);
         let cols = ui.global::<Columns>();
         for i in [0, 1, 4, 5, 15, 11, 12] {
@@ -376,7 +375,7 @@ const STEPS: &[Step] = &[
     }),
     // 迷你模式：在性能页选中内存后按 Ctrl+M 进入；之后的截图取迷你窗口。
     ("55-迷你模式-深色", |ui| {
-        ui.set_page(1);
+        ui.set_page(crate::Page::Performance);
         ui.invoke_resource_selected("memory".into());
         press_ctrl(ui, "m");
         with_controller(|c| assert!(c.is_mini(), "Ctrl+M 应进入迷你模式"));
@@ -427,7 +426,7 @@ const STEPS: &[Step] = &[
             }
         });
         with_controller(|c| assert!(!c.is_mini(), "双击迷你窗口应回到完整模式"));
-        assert_eq!(ui.get_page(), 1, "回到完整模式后应仍在性能页");
+        assert_eq!(ui.get_page(), crate::Page::Performance, "回到完整模式后应仍在性能页");
         assert_eq!(
             ui.get_selected_resource(),
             "memory",
@@ -447,11 +446,11 @@ const STEPS: &[Step] = &[
     // 设置页：点侧边栏底部的设置进入。开机启动与接管任务管理器只在脚本设置了测试键时才真的切换。
     ("59-设置页-深色", |ui| {
         click_settings(ui);
-        assert_eq!(ui.get_page(), 2, "点设置按钮应进入设置页");
+        assert_eq!(ui.get_page(), crate::Page::Settings, "点设置按钮应进入设置页");
         // 在设置页里保存设置时记录的是这个页面。
         assert_eq!(
             ui.get_page_before_settings(),
-            1,
+            crate::Page::Performance,
             "应记下进入设置页之前的性能页"
         );
         let d = ui.global::<SettingsData>();
@@ -527,17 +526,17 @@ const STEPS: &[Step] = &[
         );
         resize(ui, 1080.0, 700.0);
         click_settings(ui);
-        assert_eq!(ui.get_page(), 1, "再点设置按钮应回到性能页");
+        assert_eq!(ui.get_page(), crate::Page::Performance, "再点设置按钮应回到性能页");
     }),
     // 侧边栏：点导航项切换页面（项高 38、间距 2、上内边距 6，第一项是折叠按钮）。
     ("63-侧边栏-点击切换页面-深色", |ui| {
         assert_eq!(ui.get_sidebar_width(), 160.0, "1080 宽默认展开");
         click(ui, 80.0, 185.0);
-        assert_eq!(ui.get_page(), 4, "点“服务”应进入服务页");
+        assert_eq!(ui.get_page(), crate::Page::Services, "点“服务”应进入服务页");
         click(ui, 80.0, 145.0);
-        assert_eq!(ui.get_page(), 3, "点“启动项”应进入启动项页");
+        assert_eq!(ui.get_page(), crate::Page::Startup, "点“启动项”应进入启动项页");
         click(ui, 80.0, 65.0);
-        assert_eq!(ui.get_page(), 0, "点“进程”应回到进程页");
+        assert_eq!(ui.get_page(), crate::Page::Processes, "点“进程”应回到进程页");
     }),
     // 折叠为仅图标；窗口再窄时不论偏好都只有图标。
     ("64-侧边栏-折叠-深色", |ui| {
@@ -546,7 +545,7 @@ const STEPS: &[Step] = &[
         assert_eq!(ui.get_sidebar_width(), 48.0);
         // 指针移到“性能”图标上：约 0.5 秒后出现文字提示。
         click(ui, 24.0, 105.0);
-        assert_eq!(ui.get_page(), 1, "折叠后点图标仍能切换页面");
+        assert_eq!(ui.get_page(), crate::Page::Performance, "折叠后点图标仍能切换页面");
     }),
     ("65-侧边栏-折叠悬停提示-深色", |_| {}),
     ("66-侧边栏-展开-浅色", |ui| {
@@ -554,7 +553,7 @@ const STEPS: &[Step] = &[
         assert!(ui.get_sidebar_expanded(), "再点菜单按钮应展开");
         assert_eq!(ui.get_sidebar_width(), 160.0);
         ui.invoke_set_dark(false);
-        ui.set_page(0);
+        ui.set_page(crate::Page::Processes);
     }),
     // 每张表都把全部列拖到最窄：数据仍可读，表头与单元格对齐。
     ("67-最窄列宽-进程-浅色", |ui| {
@@ -567,19 +566,19 @@ const STEPS: &[Step] = &[
     ("68-启动项-自动铺满-浅色", |ui| {
         ui.global::<Columns>().set_show_pid(false);
         ui.global::<Columns>().invoke_reset_details();
-        ui.set_page(3);
+        ui.set_page(crate::Page::Startup);
     }),
     ("69-最窄列宽-启动项-浅色", |ui| narrow_all(ui, "startup")),
     ("70-最窄列宽-服务-深色", |ui| {
         ui.invoke_set_dark(true);
-        ui.set_page(SERVICES_PAGE);
+        ui.set_page(crate::Page::Services);
         // 条件页面在处理下一个事件时才创建。
         ui.window().dispatch_event(WindowEvent::PointerExited);
         narrow_all(ui, "services");
     }),
     // 图中含真实网络地址，不入库。
     ("71-最窄列宽-连接-深色", |ui| {
-        ui.set_page(5);
+        ui.set_page(crate::Page::Connections);
         ui.window().dispatch_event(WindowEvent::PointerExited);
         narrow_all(ui, "connections");
     }),
@@ -695,7 +694,7 @@ fn press_ctrl(ui: &AppWindow, ch: &str) {
 }
 
 /// 工具栏截图的统一设定：页面、提权状态、主题与窗口宽度（高 600），平铺视图、无搜索词。
-fn toolbar(ui: &AppWindow, page: i32, elevated: bool, dark: bool, width: f32) {
+fn toolbar(ui: &AppWindow, page: crate::Page, elevated: bool, dark: bool, width: f32) {
     ui.invoke_set_dark(dark);
     ui.set_elevated(elevated);
     ui.set_page(page);
@@ -904,7 +903,7 @@ pub fn run_menu_action(ui: &AppWindow, spec: &str, warmup: Duration) {
                         menu.invoke_toggle_eco();
                     } else if menu.get_eco_checked() != want {
                         menu.invoke_toggle_eco();
-                        if ui.get_confirm_kind() != 0 {
+                        if ui.get_confirm_kind() != crate::ConfirmKind::None {
                             ui.invoke_confirm_accepted();
                         }
                     }
@@ -923,7 +922,7 @@ pub fn run_menu_action(ui: &AppWindow, spec: &str, warmup: Duration) {
                     } else {
                         menu.invoke_resume();
                     }
-                    if action != "suspend-ask" && ui.get_confirm_kind() != 0 {
+                    if action != "suspend-ask" && ui.get_confirm_kind() != crate::ConfirmKind::None {
                         ui.invoke_confirm_accepted();
                     }
                 }
@@ -932,7 +931,7 @@ pub fn run_menu_action(ui: &AppWindow, spec: &str, warmup: Duration) {
                     menu.invoke_opening();
                     eprintln!("{action} 菜单项 enabled={} 标题={}", menu.get_can_dump(), menu.get_dump_title());
                     menu.invoke_create_dump(action == "dump-full");
-                    if ui.get_confirm_kind() != 0 {
+                    if ui.get_confirm_kind() != crate::ConfirmKind::None {
                         ui.invoke_confirm_accepted();
                     }
                 }
@@ -953,7 +952,7 @@ pub fn run_menu_action(ui: &AppWindow, spec: &str, warmup: Duration) {
                     if action != "exit-noprompt" {
                         menu.invoke_opening();
                         menu.invoke_suspend();
-                        if ui.get_confirm_kind() != 0 {
+                        if ui.get_confirm_kind() != crate::ConfirmKind::None {
                             ui.invoke_confirm_accepted();
                         }
                     }
@@ -973,13 +972,14 @@ pub fn run_menu_action(ui: &AppWindow, spec: &str, warmup: Duration) {
                         if action == "exit-prompt-twice" {
                             exit();
                         }
-                        eprintln!("退出前提示 confirm_kind={}", ui.get_confirm_kind());
-                        if ui.get_confirm_kind() == 7 {
+                        // 钩子输出沿用数字编号（与 ConfirmKind 的声明顺序一致），供 scripts/ 核对。
+                        eprintln!("退出前提示 confirm_kind={}", ui.get_confirm_kind() as i32);
+                        if ui.get_confirm_kind() == crate::ConfirmKind::ExitSuspended {
                             if action == "exit-prompt" {
                                 ui.invoke_confirm_accepted();
                             } else {
                                 // 取消：与对话框里的“取消”按钮相同，把确认框关掉。
-                                ui.set_confirm_kind(0);
+                                ui.set_confirm_kind(crate::ConfirmKind::None);
                             }
                         }
                     });
@@ -1001,7 +1001,7 @@ pub fn run_menu_action(ui: &AppWindow, spec: &str, warmup: Duration) {
                             .collect();
                         eprintln!(
                             "服务页状态 page={} filter_pid={} 行数={} 选中={} 提示条={:?}",
-                            ui.get_page(),
+                            ui.get_page().number(),
                             data.get_filter_pid(),
                             rows.row_count(),
                             data.get_selected(),
@@ -1209,7 +1209,7 @@ pub fn run_hover_shot(ui: &AppWindow, spec: &str, warmup: Duration) {
     Timer::single_shot(warmup, move || {
         let Some(ui) = weak.upgrade() else { return };
         ui.invoke_set_dark(dark);
-        ui.set_page(1);
+        ui.set_page(crate::Page::Performance);
         ui.set_history_window_index(window.index());
         ui.invoke_history_window_changed(window.index());
         let resources = ui.get_resources();

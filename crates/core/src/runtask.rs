@@ -3,8 +3,6 @@
 //! 输入的拆分（`parse_command`）与环境变量展开是纯逻辑，可以脱离系统窗口测试；真正启动的只有最后的
 //! `ShellExecuteExW`。核心库只返回结构化结果（带系统错误码），显示文案由界面层映射。
 
-use std::ffi::OsStr;
-use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows::Win32::Foundation::ERROR_CANCELLED;
@@ -17,6 +15,7 @@ use windows::core::{HRESULT, PCWSTR, w};
 
 use crate::error::SystemError;
 use crate::shellops::ensure_com;
+use crate::win::wide;
 
 /// 拆分后的启动命令：交给外壳的文件（程序、文件夹、文档或网址）与参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,8 +41,7 @@ impl RunError {
         match self {
             RunError::Empty => 0,
             RunError::Cancelled => ERROR_CANCELLED.0 as i32,
-            RunError::System(SystemError::Win32(code)) => *code,
-            RunError::System(SystemError::Other { code, .. }) => *code,
+            RunError::System(e) => e.code(),
         }
     }
 }
@@ -65,7 +63,7 @@ pub fn expand_env(input: &str) -> String {
     if !input.contains('%') {
         return input.to_owned();
     }
-    let src: Vec<u16> = OsStr::new(input).encode_wide().chain(std::iter::once(0)).collect();
+    let src = wide(input);
     let mut buf = vec![0u16; 4096];
     let n = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), Some(&mut buf)) } as usize;
     if n == 0 || n > buf.len() {
@@ -128,10 +126,6 @@ pub fn parse_command(input: &str) -> Option<Command> {
     parse_command_with(input, |p| Path::new(p).exists())
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
-}
-
 /// 外壳调用的错误：用户取消提权单独成类，其余保留错误码。
 fn classify(e: &windows::core::Error) -> RunError {
     let code = e.code();
@@ -150,7 +144,7 @@ fn classify(e: &windows::core::Error) -> RunError {
 /// 启动目录：用户目录（与“运行”对话框一致），不存在时交给系统取当前目录。
 fn start_directory() -> Option<Vec<u16>> {
     let dir = std::env::var_os("USERPROFILE")?;
-    Path::new(&dir).is_dir().then(|| dir.encode_wide().chain(std::iter::once(0)).collect())
+    Path::new(&dir).is_dir().then(|| wide(&dir))
 }
 
 /// 展开环境变量、拆分输入并交给外壳打开；`elevated` 时用 `runas` 动词（会弹出 UAC）。

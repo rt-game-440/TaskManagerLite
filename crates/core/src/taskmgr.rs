@@ -12,24 +12,22 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND,
-    ERROR_SUCCESS, HLOCAL, LocalFree, RPC_E_CHANGED_MODE, WAIT_OBJECT_0, WIN32_ERROR,
+    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, HLOCAL, LocalFree,
+    WIN32_ERROR,
 };
 use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT};
 use windows::Win32::Security::{ACL, ACL_SIZE_INFORMATION, AclSizeInformation, DACL_SECURITY_INFORMATION, GetAce, GetAclInformation, PSECURITY_DESCRIPTOR, PSID};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE, KEY_WOW64_64KEY, REG_OPTION_NON_VOLATILE,
     REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteKeyExW, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW,
     RegQueryValueExW, RegSetValueExW,
 };
-use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
-use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-use windows::core::{HRESULT, HSTRING, PCWSTR, PWSTR, w};
+use windows::core::{HSTRING, PCWSTR, PWSTR};
 
+use crate::elevate::{RunAsError, run_as_admin};
 use crate::error::SystemError;
+use crate::win::wide;
 
 /// 真实的 IFEO 键（相对 `HKEY_LOCAL_MACHINE`）。
 const SYSTEM_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\Taskmgr.exe";
@@ -329,10 +327,6 @@ pub fn launched_as_taskmgr_debugger(args: &[String]) -> bool {
     })
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
-
 enum RawValue {
     Text(String),
     /// 非字符串类型的注册表值类型号。
@@ -474,7 +468,7 @@ impl Ifeo {
             return Err(from_win32(e));
         }
         let key = Key(key);
-        let data: Vec<u8> = wide(&debugger_value(exe)).iter().flat_map(|c| c.to_le_bytes()).collect();
+        let data: Vec<u8> = wide(debugger_value(exe)).iter().flat_map(|c| c.to_le_bytes()).collect();
         let name = wide(VALUE_NAME);
         let e = unsafe { RegSetValueExW(key.0, PCWSTR(name.as_ptr()), None, REG_SZ, Some(&data)) };
         if e != ERROR_SUCCESS {
@@ -549,71 +543,22 @@ fn apply(enable: bool, force: bool, allow_elevation: bool) -> Result<(), IfeoErr
     }
 }
 
-/// 后台线程里调用 `ShellExecuteEx` 前需要 COM 单线程套间；已经以别的模式初始化过则沿用，不重复反初始化。
-struct ComScope(bool);
-
-impl ComScope {
-    fn init() -> Self {
-        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-        // S_OK 与 S_FALSE（本线程已初始化）都要配对一次 CoUninitialize；RPC_E_CHANGED_MODE 表示失败，不能配对。
-        Self(hr.is_ok() && hr != RPC_E_CHANGED_MODE)
-    }
-}
-
-impl Drop for ComScope {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe { CoUninitialize() };
-        }
-    }
-}
-
-/// 以管理员身份运行本程序的开关并等待退出码（最多 60 秒）。
+/// 以管理员身份运行本程序的开关并按 [`exit`] 表解释退出码。
 fn run_elevated(enable: bool, force: bool, exe: &Path) -> Result<(), IfeoError> {
-    let _com = ComScope::init();
-    let file = HSTRING::from(exe.as_os_str());
     let mut args = format!("{} {ELEVATED_CHILD_ARG}", if enable { REGISTER_ARG } else { UNREGISTER_ARG });
     if force {
         args.push(' ');
         args.push_str(FORCE_ARG);
     }
-    let args = HSTRING::from(args);
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-        lpVerb: w!("runas"),
-        lpFile: PCWSTR(file.as_ptr()),
-        lpParameters: PCWSTR(args.as_ptr()),
-        nShow: SW_HIDE.0,
-        ..Default::default()
-    };
-    match unsafe { ShellExecuteExW(&mut info) } {
-        Ok(()) => {}
-        Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Err(IfeoError::Cancelled),
-        Err(e) => {
-            return Err(IfeoError::ElevationLaunchFailed(SystemError::Other { code: e.code().0, message: e.message() }));
-        }
-    }
-    let process = info.hProcess;
-    if process.is_invalid() {
-        return Err(IfeoError::ElevationNoHandle);
-    }
-    let result = unsafe {
-        if WaitForSingleObject(process, 60_000) == WAIT_OBJECT_0 {
-            let mut code = 1u32;
-            GetExitCodeProcess(process, &mut code)
-                .map(|()| code)
-                .map_err(|e| IfeoError::System(SystemError::Other { code: e.code().0, message: e.message() }))
-        } else {
-            Err(IfeoError::ElevationTimeout)
-        }
-    };
-    unsafe {
-        let _ = CloseHandle(process);
-    }
-    match result? {
-        0 => Ok(()),
-        c => Err(IfeoError::from_exit_code(c)),
+    let system = |e: windows::core::Error| SystemError::Other { code: e.code().0, message: e.message() };
+    match run_as_admin(exe, &args) {
+        Ok(0) => Ok(()),
+        Ok(code) => Err(IfeoError::from_exit_code(code)),
+        Err(RunAsError::Cancelled) => Err(IfeoError::Cancelled),
+        Err(RunAsError::Launch(e)) => Err(IfeoError::ElevationLaunchFailed(system(e))),
+        Err(RunAsError::NoHandle) => Err(IfeoError::ElevationNoHandle),
+        Err(RunAsError::Wait(e)) => Err(IfeoError::System(system(e))),
+        Err(RunAsError::Timeout) => Err(IfeoError::ElevationTimeout),
     }
 }
 

@@ -47,8 +47,7 @@ impl ModuleError {
         match self {
             Self::AccessDenied => ERROR_ACCESS_DENIED.0 as i32,
             Self::NotReady => ERROR_PARTIAL_COPY.0 as i32,
-            Self::System(SystemError::Win32(c)) => *c,
-            Self::System(SystemError::Other { code, .. }) => *code,
+            Self::System(e) => e.code(),
             _ => 0,
         }
     }

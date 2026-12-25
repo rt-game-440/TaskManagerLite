@@ -16,8 +16,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use super::{Controller, State};
 use crate::history::Hover;
 use crate::hover::{self, Input, Shown};
-use crate::settings::PERFORMANCE_PAGE;
-use crate::{AppWindow, CpuData, GraphHover, ResourceKind};
+use crate::{AppWindow, CpuData, GraphHover, Page, ResourceKind};
 
 /// 钩子默认等多少秒再读（让曲线上有足够的历史）。
 const HOOK_DELAY_SECS: u64 = 12;
@@ -56,11 +55,11 @@ fn to_slint(s: &Shown) -> GraphHover {
 
 /// 一行只含数值的日志：曲线、窗口、位置、命中的点（数值 / 均值 / 距现在多少秒）、圆点纵坐标与量程（核对与曲线高度一致）、峰值进程 PID。
 fn reading_line(curve: &str, window: &str, size: (f64, f64), scale: f64, s: &Shown) -> String {
-    let head = format!("曲线={curve} 窗口={window} x={:.1} 比例={:.4}", s.guide_x, s.guide_x / size.0.max(1.0));
+    let head = format!("曲线={curve} 窗口={window} x={:.1} 比例={:.4}", s.guide_x, s.guide_x / size.0.max(1.0)); // i18n: 忽略（只进日志或截图自检）
     match s.hover {
         Hover::NoData => trf("{0} 状态=无数据", &[&head]),
         Hover::Point(p) => format!(
-            "{head} 状态=有数据 数值={:.3} 均值={:.3} 点距今={:.2} 量程={scale} 图高={:.1} 圆点y={:.2} 进程PID={} 卡片行数={}",
+            "{head} 状态=有数据 数值={:.3} 均值={:.3} 点距今={:.2} 量程={scale} 图高={:.1} 圆点y={:.2} 进程PID={} 卡片行数={}", // i18n: 忽略（只进日志或截图自检）
             p.max,
             p.mean,
             p.age,
@@ -130,7 +129,7 @@ impl Controller {
     pub(super) fn refresh_hover(&self, s: &State) {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(pos) = self.hover.pos.get() else { return };
-        if ui.get_page() != PERFORMANCE_PAGE {
+        if ui.get_page() != Page::Performance {
             return self.hide_hover();
         }
         let Some((shown, drawn)) = self.hover_at(s, &ui, pos) else { return self.hide_hover() };
@@ -171,7 +170,7 @@ impl Controller {
         };
         let id = self.state.borrow().resources.instances().iter().find(|i| i.kind == kind).map(|i| i.id.clone());
         let Some(id) = id else { return self.log.borrow_mut().line(format!("悬停 钩子 曲线={curve} 状态=没有这类曲线")) };
-        ui.set_page(PERFORMANCE_PAGE);
+        ui.set_page(Page::Performance);
         self.select_resource(&id);
         let s = self.state.borrow();
         let Some(drawn) = s.drawn.get() else { return self.log.borrow_mut().line(format!("悬停 钩子 曲线={curve} 状态=尚未画出曲线")) };

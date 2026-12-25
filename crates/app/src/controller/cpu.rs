@@ -187,7 +187,7 @@ impl CpuState {
         let expected = self.expected_cell(&data);
         let used = self.last_cell.get().ok_or(tr("逻辑处理器网格显示时尚未生成过曲线路径"))?;
         if (used.0 - expected.0).abs() > 0.01 || (used.1 - expected.1).abs() > 0.01 {
-            return Err(format!("曲线路径按 {used:?} 生成，但小图的实际绘制尺寸是 {expected:?}"));
+            return Err(format!("曲线路径按 {used:?} 生成，但小图的实际绘制尺寸是 {expected:?}")); // i18n: 忽略（只进日志或截图自检）
         }
         let rows = self.cores.row_count();
         if rows != self.core_count() {

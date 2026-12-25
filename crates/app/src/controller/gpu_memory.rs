@@ -1,5 +1,6 @@
 //! 显存明细沿用整卡读数、同次进程快照及图标缓存。仅保存弹层当前显示的一帧。
 use super::*;
+use super::list::sync_rows;
 use crate::{GpuMemoryData, GpuMemoryRow};
 use std::cmp::Ordering;
 use tml_core::{Gpu, GpuMemoryEntry, GpuMemoryRequest, GpuMemorySample};
@@ -82,9 +83,9 @@ impl GpuMemoryState {
         let (column, descending) = (data.get_sort_key(), data.get_descending());
         entries.sort_by(|a, b| compare(a, b, column, descending));
         // 保留 ListView 的模型，进程增减只调整尾部，不重置滚动位置。
-        for (i, entry) in entries.iter().enumerate() {
+        sync_rows(&self.rows, entries.iter().map(|entry| {
             let e = entry.usage;
-            let row = GpuMemoryRow {
+            GpuMemoryRow {
                 name: entry.name.as_str().into(),
                 icon: icons.icon_or_default(Some(e.key)).unwrap_or(blank).clone(),
                 pid: e.key.pid.to_string().into(),
@@ -93,16 +94,8 @@ impl GpuMemoryState {
                 total: amount(e.total()),
                 dedicated_high: high(e.dedicated, self.dedicated.get()),
                 shared_high: high(e.shared, self.shared.get()),
-            };
-            if let Some(old) = self.rows.row_data(i) {
-                if old != row { self.rows.set_row_data(i, row); }
-            } else {
-                self.rows.push(row);
             }
-        }
-        while self.rows.row_count() > entries.len() {
-            self.rows.remove(self.rows.row_count() - 1);
-        }
+        }));
     }
 }
 
@@ -157,7 +150,7 @@ impl Controller {
         let data = ui.global::<GpuMemoryData>();
         let s = self.state.borrow();
         let id = s.resources.selected();
-        if ui.get_page() != settings::PERFORMANCE_PAGE || data.get_open() || s.mini
+        if ui.get_page() != Page::Performance || data.get_open() || s.mini
             || !s.gpus.iter().any(|g| g.id == id) { return; }
         self.gpu_memory.summary(&data, &s.gpus, id);
         data.set_sort_key(4);

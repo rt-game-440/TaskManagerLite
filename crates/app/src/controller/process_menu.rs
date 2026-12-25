@@ -8,13 +8,9 @@ use std::rc::Rc;
 use slint::ComponentHandle;
 use tml_core::ProcessKey;
 
-use super::Controller;
+use super::{Controller, StatusKind};
 use crate::texts;
 use crate::{AppWindow, ProcessMenu};
-
-const STATUS_PATH_COPIED: i32 = 6;
-const STATUS_COMMAND_LINE_COPIED: i32 = 7;
-const STATUS_ERROR: i32 = 5;
 
 /// 菜单项的可用性。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,7 +90,7 @@ impl Controller {
         self.update_dump_menu(&ui);
     }
 
-    pub(super) fn report(&self, kind: i32, arg: String) {
+    pub(super) fn report(&self, kind: StatusKind, arg: String) {
         if let Some(ui) = self.ui.upgrade() {
             ui.set_status_arg(arg.into());
             ui.set_status_kind(kind);
@@ -107,7 +103,7 @@ impl Controller {
         match tml_core::image_path_of(key) {
             Some(path) => Some((key, name, path)),
             None => {
-                self.report(STATUS_ERROR, failure(action, &trf("无法读取 {0} 的路径", &[&name])));
+                self.report(StatusKind::Error, failure(action, &trf("无法读取 {0} 的路径", &[&name])));
                 None
             }
         }
@@ -117,16 +113,16 @@ impl Controller {
         let Some((_, _, path)) = self.selected_with_path(tr("打开文件位置")) else { return };
         if let Err(e) = tml_core::reveal_in_explorer(&path) {
             self.log.borrow_mut().shell_error("打开文件位置", &e);
-            self.report(STATUS_ERROR, failure(tr("打开文件位置"), &texts::shell_error(&e)));
+            self.report(StatusKind::Error, failure(tr("打开文件位置"), &texts::shell_error(&e)));
         }
     }
 
     fn copy_path(&self) {
         let Some((_, name, path)) = self.selected_with_path(tr("复制路径")) else { return };
         if tml_core::set_clipboard_text(&path.to_string_lossy()) {
-            self.report(STATUS_PATH_COPIED, name);
+            self.report(StatusKind::PathCopied, name);
         } else {
-            self.report(STATUS_ERROR, failure(tr("复制路径"), tr("剪贴板被占用")));
+            self.report(StatusKind::Error, failure(tr("复制路径"), tr("剪贴板被占用")));
         }
     }
 
@@ -135,12 +131,12 @@ impl Controller {
         match tml_core::command_line(key) {
             Some(line) if !line.is_empty() => {
                 if tml_core::set_clipboard_text(&line) {
-                    self.report(STATUS_COMMAND_LINE_COPIED, name);
+                    self.report(StatusKind::CommandLineCopied, name);
                 } else {
-                    self.report(STATUS_ERROR, failure(tr("复制命令行"), tr("剪贴板被占用")));
+                    self.report(StatusKind::Error, failure(tr("复制命令行"), tr("剪贴板被占用")));
                 }
             }
-            _ => self.report(STATUS_ERROR, failure(tr("复制命令行"), &trf("无法读取 {0} 的命令行", &[&name]))),
+            _ => self.report(StatusKind::Error, failure(tr("复制命令行"), &trf("无法读取 {0} 的命令行", &[&name]))),
         }
     }
 
@@ -148,7 +144,7 @@ impl Controller {
         let Some((_, _, path)) = self.selected_with_path(tr("打开属性")) else { return };
         if let Err(e) = tml_core::show_properties(&path) {
             self.log.borrow_mut().shell_error("打开属性", &e);
-            self.report(STATUS_ERROR, failure(tr("打开属性"), &texts::shell_error(&e)));
+            self.report(StatusKind::Error, failure(tr("打开属性"), &texts::shell_error(&e)));
         }
     }
 
@@ -158,7 +154,7 @@ impl Controller {
         let hosted = hosted_count(key.pid);
         if !goto_service_enabled(hosted) {
             self.log.borrow_mut().line(format!("进程页 转到服务 PID={} 没有承载服务", key.pid));
-            self.report(STATUS_ERROR, failure(tr("转到服务"), &trf("{0} 没有承载服务", &[&name])));
+            self.report(StatusKind::Error, failure(tr("转到服务"), &trf("{0} 没有承载服务", &[&name])));
             return;
         }
         self.log.borrow_mut().line(format!("进程页 转到服务 PID={} 服务数={hosted}", key.pid));
@@ -169,7 +165,7 @@ impl Controller {
         let Some((_, name, _)) = self.selected_process() else { return };
         if let Err(e) = tml_core::search_online(&name) {
             self.log.borrow_mut().shell_error("在线搜索", &e);
-            self.report(STATUS_ERROR, failure(tr("在线搜索"), &texts::shell_error(&e)));
+            self.report(StatusKind::Error, failure(tr("在线搜索"), &texts::shell_error(&e)));
         }
     }
 }

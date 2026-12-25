@@ -8,10 +8,10 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, SYSTEMTIME};
+use windows::Win32::Foundation::{FILETIME, HANDLE, SYSTEMTIME};
 use windows::Win32::Security::{
     GetLengthSid, GetTokenInformation, LookupAccountSidW, PSID, SID_NAME_USE, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER,
     TokenElevation, TokenUser,
@@ -28,7 +28,9 @@ use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificL
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::signature::{SigSlot, Signature};
-use crate::procinfo::{ProcessHandle, query_command_line, query_image_path};
+use crate::control::create_time;
+use crate::procinfo::{open_query, query_command_line, query_image_path};
+use crate::win::{OwnedHandle, wide};
 use crate::snapshot::{Process, ProcessKey};
 
 /// 可选显示的列，顺序即列选择器中的顺序。
@@ -212,11 +214,11 @@ impl StaticReader {
     /// 读取一个进程的静态信息。进程已退出或 PID 已被复用时返回 `None`；
     /// 权限不足时返回各项为 `None` 的结果（不必再重试）。
     pub fn read(&mut self, key: ProcessKey) -> Option<StaticInfo> {
-        let Some(h) = ProcessHandle::open(key.pid) else {
+        let Some(h) = open_query(key.pid) else {
             // 打不开：受保护进程或已退出，无从区分，按读不到处理。
             return Some(StaticInfo::default());
         };
-        if h.create_time()? != key.create_time {
+        if create_time(&h).ok()? != key.create_time {
             return None;
         }
         let path = query_image_path(&h);
@@ -250,25 +252,25 @@ impl StaticReader {
     }
 }
 
-struct Token(HANDLE);
+struct Token(OwnedHandle);
 
 impl Token {
-    fn open(h: &ProcessHandle) -> Option<Self> {
+    fn open(h: &OwnedHandle) -> Option<Self> {
         let mut t = HANDLE::default();
-        unsafe { OpenProcessToken(h.0, TOKEN_QUERY, &mut t) }.ok()?;
-        Some(Self(t))
+        unsafe { OpenProcessToken(h.raw(), TOKEN_QUERY, &mut t) }.ok()?;
+        Some(Self(OwnedHandle::from_raw(t)))
     }
 
     /// 令牌用户的 SID（原始字节）。
     fn user_sid(&self) -> Option<Vec<u8>> {
         let mut len = 0u32;
-        let _ = unsafe { GetTokenInformation(self.0, TokenUser, None, 0, &mut len) };
+        let _ = unsafe { GetTokenInformation(self.0.raw(), TokenUser, None, 0, &mut len) };
         if len == 0 {
             return None;
         }
         // u64 缓冲保证对齐满足 TOKEN_USER。
         let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        unsafe { GetTokenInformation(self.0, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len) }.ok()?;
+        unsafe { GetTokenInformation(self.0.raw(), TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len) }.ok()?;
         let sid = unsafe { (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid };
         let n = unsafe { GetLengthSid(sid) } as usize;
         Some(unsafe { std::slice::from_raw_parts(sid.0.cast::<u8>(), n) }.to_vec())
@@ -279,7 +281,7 @@ impl Token {
         let mut len = 0u32;
         unsafe {
             GetTokenInformation(
-                self.0,
+                self.0.raw(),
                 TokenElevation,
                 Some((&raw mut e).cast()),
                 size_of::<TOKEN_ELEVATION>() as u32,
@@ -288,14 +290,6 @@ impl Token {
         }
         .ok()?;
         Some(e.TokenIsElevated != 0)
-    }
-}
-
-impl Drop for Token {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
     }
 }
 
@@ -322,12 +316,12 @@ fn account_name(sid: &[u8]) -> Option<String> {
     Some(String::from_utf16_lossy(&name[..name_len as usize]))
 }
 
-fn arch_of(h: &ProcessHandle) -> Option<Arch> {
+fn arch_of(h: &OwnedHandle) -> Option<Arch> {
     // Windows 11 起可直接取进程的机器类型（x64 仿真在 ARM64 上也能区分）。
     let mut info = PROCESS_MACHINE_INFORMATION::default();
     if unsafe {
         GetProcessInformation(
-            h.0,
+            h.raw(),
             ProcessMachineTypeInfo,
             (&raw mut info).cast(),
             size_of::<PROCESS_MACHINE_INFORMATION>() as u32,
@@ -339,18 +333,14 @@ fn arch_of(h: &ProcessHandle) -> Option<Arch> {
         return Some(a);
     }
     let (mut process, mut native) = (IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_UNKNOWN);
-    unsafe { IsWow64Process2(h.0, &mut process, Some(&mut native)) }.ok()?;
+    unsafe { IsWow64Process2(h.raw(), &mut process, Some(&mut native)) }.ok()?;
     // 非 WOW64 进程返回 UNKNOWN，此时与本机架构相同。
     Arch::from_machine(process).or_else(|| Arch::from_machine(native))
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
-
 /// 文件版本信息里的（文件说明, 公司名称），优先取系统界面语言的本地化资源。
 pub(crate) fn version_strings(path: &Path) -> (Option<String>, Option<String>) {
-    let file: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let file = wide(path);
     let file = PCWSTR(file.as_ptr());
     let size = unsafe { GetFileVersionInfoSizeExW(FILE_VER_GET_LOCALISED, file, &mut 0) };
     if size == 0 {
@@ -378,7 +368,7 @@ pub(crate) fn version_strings(path: &Path) -> (Option<String>, Option<String>) {
     langs.extend(["040904b0".to_string(), "040904e4".to_string(), "04090000".to_string()]);
     let string = |name: &str| -> Option<String> {
         langs.iter().find_map(|lang| {
-            let sub = wide(&format!("\\StringFileInfo\\{lang}\\{name}"));
+            let sub = wide(format!("\\StringFileInfo\\{lang}\\{name}"));
             let mut ptr = std::ptr::null_mut();
             let mut len = 0u32;
             unsafe { VerQueryValueW(data.as_ptr().cast(), PCWSTR(sub.as_ptr()), &mut ptr, &mut len) }.as_bool().then_some(())?;
@@ -480,8 +470,8 @@ mod tests {
     use super::*;
 
     fn own_key() -> ProcessKey {
-        let h = ProcessHandle::open(std::process::id()).unwrap();
-        ProcessKey { pid: std::process::id(), create_time: h.create_time().unwrap() }
+        let h = open_query(std::process::id()).unwrap();
+        ProcessKey { pid: std::process::id(), create_time: create_time(&h).unwrap() }
     }
 
     #[test]

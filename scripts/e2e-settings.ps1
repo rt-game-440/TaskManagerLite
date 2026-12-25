@@ -4,6 +4,8 @@
 param([string]$Exe = "$PSScriptRoot/../target/release/TaskManagerLite.exe")
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/app.ps1"
+. "$PSScriptRoot/lib/window.ps1"
 $exePath = (Resolve-Path $Exe).Path
 Add-Type -TypeDefinition @'
 using System;
@@ -29,24 +31,14 @@ $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-e2e-settings-$(Get-Rand
 $logDir = Join-Path $root 'logs'
 New-Item -ItemType Directory -Force $logDir | Out-Null
 $env:TML_LOG_DIR = $logDir
-$failures = New-Object System.Collections.Generic.List[string]
-
-function Check($ok, $msg) {
-    if ($ok) { "  通过：$msg" } else { "  失败：$msg"; $script:failures.Add($msg) }
-}
+. "$PSScriptRoot/lib/check-list.ps1"
 
 # 启动 exe，等主窗口出现；返回 @{Process; Handle}。
 function Start-App($settingsDir, $extraArgs = @()) {
     $env:TML_SETTINGS_DIR = $settingsDir
     # --allow-multiple：不受单实例限制，用户自己开着的任务管理器不会干扰测试。
     $p = Start-Process -FilePath $exePath -ArgumentList (@("--allow-multiple") + $extraArgs) -PassThru
-    $h = [IntPtr]::Zero
-    for ($i = 0; $i -lt 150 -and $h -eq [IntPtr]::Zero; $i++) {
-        Start-Sleep -Milliseconds 100
-        $p.Refresh()
-        if ($p.HasExited) { throw "进程提前退出，退出码 $($p.ExitCode)" }
-        $h = $p.MainWindowHandle
-    }
+    $h = Wait-MainWindow $p 150
     if ($h -eq [IntPtr]::Zero) { $p.Kill(); throw '等不到主窗口' }
     # 再等一会儿让窗口完成首次布局与位置设置。
     Start-Sleep -Milliseconds 800
@@ -60,11 +52,6 @@ function Start-App($settingsDir, $extraArgs = @()) {
         Start-Sleep -Milliseconds 100
     }
     @{ Process = $p; Handle = $h }
-}
-
-function Close-App($app) {
-    [void][Win]::PostMessage($app.Handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
-    if (-not $app.Process.WaitForExit(10000)) { $app.Process.Kill(); throw '收到 WM_CLOSE 后 10 秒内未退出' }
 }
 
 function Window-State($app) {

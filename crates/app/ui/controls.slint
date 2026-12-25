@@ -1,4 +1,4 @@
-import { Palette } from "std-widgets.slint";
+import { Button, LineEdit, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 // 分段选择：一组互斥的选项并排显示，当前项高亮。
@@ -82,5 +82,81 @@ export component TipBox inherits Rectangle {
             font-size: 12px;
             color: Palette.foreground;
         }
+    }
+}
+
+// 顶栏搜索框：窄于完整提示所需宽度时换成简短占位文字；焦点变化经 report 交给 Rust 写日志。
+export component SearchBox inherits LineEdit {
+    in property <string> hint;
+    in property <string> hint-short;
+    in property <length> hint-width;
+    // 所在页面的编号（用于日志）。
+    in property <int> page-number;
+    callback report(string);
+    x: 0px;
+    y: 0px;
+    placeholder-text: self.width >= root.hint-width ? root.hint : root.hint-short;
+    changed has-focus => {
+        root.report("search-focus page=\{root.page-number} focused=" + (self.has-focus ? "1" : "0"));
+    }
+}
+
+// 列表筛选后没有匹配项时的提示。
+export component EmptyHint inherits Text {
+    color: Theme.subtle-text;
+    font-size: 14px;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+// 列表页底栏：左侧说明文字，右侧放操作按钮。
+export component FooterBar inherits Rectangle {
+    in property <string> note;
+    in property <length> gap: 8px;
+    height: 52px;
+    Rectangle { x: 0px; y: 0px; width: 100%; height: 1px; background: Theme.divider; }
+    HorizontalLayout {
+        padding: 10px; spacing: root.gap;
+        Text { text: root.note; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; color: Theme.subtle-text; }
+        @children
+    }
+}
+
+// 底栏按钮：需要管理员权限时（shield）在文字前显示盾牌。
+export component ActionButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> shield;
+    in property <bool> enabled;
+    in property <brush> shield-tint: root.enabled ? Palette.foreground : Theme.faint-text;
+    callback clicked();
+    width: label.preferred-width + (root.shield ? 22px : 0px) + 32px;
+    height: 32px;
+    Button { width: 100%; height: 100%; accessible-label: root.text; enabled: root.enabled; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        alignment: center; spacing: 6px;
+        if root.shield: Rectangle {
+            width: 16px;
+            ShieldIcon { y: (parent.height - self.height) / 2; tint: root.shield-tint; }
+        }
+        label := Text { text: root.text; vertical-alignment: center; color: root.enabled ? Palette.foreground : Theme.faint-text; }
+    }
+}
+
+// 列表行的悬停提示卡片：指针停在某行约 0.5 秒后显示。铺满所在页面，anchor-y 是该行下沿。
+export component RowTip inherits Rectangle {
+    // 悬停行，-1 表示没有。
+    in property <int> hovered: -1;
+    in property <int> count;
+    in property <length> anchor-y;
+    in property <string> text;
+    private property <bool> show;
+    changed hovered => { root.show = false; }
+    Timer { interval: 500ms; running: root.hovered >= 0 && !root.show; triggered => { root.show = true; } }
+    if root.show && root.hovered >= 0 && root.hovered < root.count: Rectangle {
+        x: 20px; y: min(root.anchor-y + 4px, root.height - self.height - 8px);
+        width: min(620px, root.width - 40px); height: tip.preferred-height + 20px;
+        background: Theme.popup; border-width: 1px; border-color: Theme.popup-border; border-radius: 4px;
+        drop-shadow-blur: 8px; drop-shadow-offset-y: 2px; drop-shadow-color: #00000040;
+        tip := Text { x: 10px; y: 10px; width: parent.width - 20px; text: root.text; wrap: word-wrap; color: Palette.foreground; }
     }
 }

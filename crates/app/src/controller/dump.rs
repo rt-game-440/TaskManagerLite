@@ -12,12 +12,10 @@ use slint::ComponentHandle;
 use tml_core::{DumpError, DumpKind, ProcessKey};
 
 use super::process_menu::failure;
-use super::{CONFIRM_DUMP, CONFIRM_DUMP_DONE, Controller, STATUS_ERROR};
+use super::background::spawn_then;
+use super::{ConfirmKind, Controller, StatusKind};
 use crate::texts;
 use crate::{AppWindow, ProcessMenu, file_dialog};
-
-/// 状态栏：正在创建转储（参数为进程名）。
-const STATUS_DUMPING: i32 = 15;
 
 /// 转储的运行状态。
 #[derive(Default)]
@@ -72,19 +70,19 @@ impl Controller {
     fn request_dump(&self, kind: DumpKind) {
         let Some((key, name, _)) = self.selected_process() else { return };
         if self.dump.busy.get() {
-            self.report(STATUS_ERROR, failure(texts::dump_action(), tr("上一个转储还没有完成")));
+            self.report(StatusKind::Error, failure(texts::dump_action(), tr("上一个转储还没有完成")));
             return;
         }
         if let Err(e) = tml_core::can_dump_process(key) {
             self.log.borrow_mut().line(format!("转储 拒绝 pid={} 错误码={}", key.pid, e.code()));
-            self.report(STATUS_ERROR, failure(texts::dump_action(), &texts::dump_error(&e)));
+            self.report(StatusKind::Error, failure(texts::dump_action(), &texts::dump_error(&e)));
             return;
         }
         if kind == DumpKind::Full {
             let mb = size_mb(tml_core::dump_size_estimate(key));
             self.log.borrow_mut().line(format!("转储 完整 pid={} 等待确认 估算MB={mb}", key.pid));
             self.dump.pending.set(Some(key));
-            self.ask(CONFIRM_DUMP, Vec::new(), name, mb, false);
+            self.ask(ConfirmKind::Dump, Vec::new(), name, mb, false);
         } else {
             self.start_dump(key, name, kind);
         }
@@ -104,7 +102,7 @@ impl Controller {
         let Some(path) = self.dump.last.borrow().clone() else { return };
         if let Err(e) = tml_core::reveal_in_explorer(&path) {
             self.log.borrow_mut().shell_error("转储 打开所在文件夹", &e);
-            self.report(STATUS_ERROR, failure(tr("打开所在文件夹"), &texts::shell_error(&e)));
+            self.report(StatusKind::Error, failure(tr("打开所在文件夹"), &texts::shell_error(&e)));
         }
     }
 
@@ -117,8 +115,8 @@ impl Controller {
         // 自动化验收：环境变量指定目标路径时不弹保存对话框。
         let preset = std::env::var_os("TML_DUMP_PATH").map(PathBuf::from);
         self.log.borrow_mut().line(format!("转储 {} 开始 pid={}", texts::dump_kind_name(kind), key.pid));
-        self.report(STATUS_DUMPING, name.clone());
-        let spawned = std::thread::Builder::new().name("create-dump".into()).spawn(move || {
+        self.report(StatusKind::Dumping, name.clone());
+        let work = move || {
             let path = preset.or_else(|| {
                 let default = std::env::temp_dir().join(&file);
                 file_dialog::pick_save_file(
@@ -129,24 +127,18 @@ impl Controller {
                     &texts::dump_filters(),
                 )
             });
-            let outcome = match path {
+            match path {
                 None => Outcome::Cancelled,
                 Some(path) => match tml_core::write_dump(key, &path, kind) {
                     Ok(()) => Outcome::Saved(path),
                     Err(e) => Outcome::Failed(e),
                 },
-            };
-            let _ = slint::invoke_from_event_loop(move || {
-                crate::CONTROLLER.with(|c| {
-                    if let Some(c) = c.borrow().as_ref() {
-                        c.finish_dump(key, name, kind, outcome);
-                    }
-                })
-            });
-        });
+            }
+        };
+        let spawned = spawn_then("create-dump", work, move |c, outcome| c.finish_dump(key, name, kind, outcome));
         if spawned.is_err() {
             self.dump.busy.set(false);
-            self.report(STATUS_ERROR, failure(texts::dump_action(), tr("无法启动后台线程")));
+            self.report(StatusKind::Error, failure(texts::dump_action(), tr("无法启动后台线程")));
         }
     }
 
@@ -156,20 +148,20 @@ impl Controller {
         match outcome {
             Outcome::Cancelled => {
                 self.log.borrow_mut().line(format!("转储 {what} 已取消 pid={}", key.pid));
-                self.report(0, String::new());
+                self.report(StatusKind::None, String::new());
             }
             Outcome::Saved(path) => {
                 self.log.borrow_mut().line(format!("转储 {what} 成功 pid={}", key.pid));
                 let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 *self.dump.last.borrow_mut() = Some(path);
-                self.report(0, String::new());
+                self.report(StatusKind::None, String::new());
                 if std::env::var_os("TML_DUMP_PATH").is_none() {
-                    self.ask(CONFIRM_DUMP_DONE, Vec::new(), file, 0, false);
+                    self.ask(ConfirmKind::DumpDone, Vec::new(), file, 0, false);
                 }
             }
             Outcome::Failed(e) => {
                 self.log.borrow_mut().line(format!("转储 {what} 失败 pid={} 错误码={}", key.pid, e.code()));
-                self.report(STATUS_ERROR, failure(texts::dump_action(), &trf("{0}：{1}", &[&name, &(texts::dump_error(&e))])));
+                self.report(StatusKind::Error, failure(texts::dump_action(), &trf("{0}：{1}", &[&name, &(texts::dump_error(&e))])));
             }
         }
     }

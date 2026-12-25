@@ -14,9 +14,6 @@ use crate::{ProcessMenu, texts};
 use texts::WindowBlock;
 use tml_core::{WindowError, WindowOp, WindowOutcome, WindowState};
 
-const STATUS_ERROR: i32 = 5;
-const STATUS_WINDOW: i32 = 14;
-
 /// 四个窗口操作菜单项的状态；`None` 表示可用，`Some(原因)` 表示置灰。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowMenu {
@@ -117,7 +114,7 @@ impl Controller {
         let action = texts::window_op_name(op);
         let Some((key, name, handle)) = self.selected_window() else {
             self.log.borrow_mut().line(format!("窗口操作 拒绝 操作={op:?} 原因=所选行不是应用"));
-            self.report(STATUS_ERROR, failure(action, tr("所选行不是应用")));
+            self.report(StatusKind::Error, failure(action, tr("所选行不是应用")));
             return;
         };
         let result = match handle {
@@ -127,17 +124,17 @@ impl Controller {
         match result {
             Ok(WindowOutcome::Done) => {
                 self.log.borrow_mut().line(format!("窗口操作 成功 pid={} 操作={op:?}", key.pid));
-                self.report(STATUS_WINDOW, texts::window_done(&name, op));
+                self.report(StatusKind::Window, texts::window_done(&name, op));
             }
             Ok(WindowOutcome::Flashed) => {
                 self.log.borrow_mut().line(format!("窗口操作 闪烁任务栏 pid={} 操作={op:?}", key.pid));
-                self.report(STATUS_WINDOW, texts::window_flashed(&name));
+                self.report(StatusKind::Window, texts::window_flashed(&name));
             }
             Err(e) => {
                 self.log
                     .borrow_mut()
                     .line(format!("窗口操作 失败 pid={} 操作={op:?} 原因={e:?} 错误码={}", key.pid, e.code()));
-                self.report(STATUS_ERROR, failure(action, &texts::window_error(&e)));
+                self.report(StatusKind::Error, failure(action, &texts::window_error(&e)));
             }
         }
     }

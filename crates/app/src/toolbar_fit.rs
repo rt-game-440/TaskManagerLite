@@ -7,7 +7,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferTyp
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalSize, PlatformError};
 
-use crate::AppWindow;
+use crate::{AppWindow, Page};
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 
@@ -36,7 +36,7 @@ pub(crate) fn headless_window() -> AppWindow {
 #[test]
 fn toolbar_fits_every_width() {
     let ui = headless_window();
-    for page in [0, 1, 2, 3, 4, 5] {
+    for page in [Page::Processes, Page::Performance, Page::Settings, Page::Startup, Page::Services, Page::Connections] {
         for (elevated, expanded) in [(false, true), (true, true), (false, false)] {
             ui.set_page(page);
             ui.set_elevated(elevated);
@@ -46,16 +46,16 @@ fn toolbar_fits_every_width() {
                 ui.window().set_size(LogicalSize::new(w as f32, 600.0));
                 settle(&ui);
                 let side = ui.get_sidebar_width();
-                assert_eq!(side, if expanded && w >= 900 { 160.0 } else { 48.0 }, "页面 {page} 宽 {w}：侧边栏宽度不对");
+                assert_eq!(side, if expanded && w >= 900 { 160.0 } else { 48.0 }, "页面 {page:?} 宽 {w}：侧边栏宽度不对");
                 let need = ui.get_toolbar_min_width();
                 assert!(
                     need <= w as f32 - side + 0.01,
-                    "页面 {page} 提权 {elevated} 展开 {expanded} 宽 {w}：工具栏最小宽度 {need} 超出侧边栏右侧的 {}",
+                    "页面 {page:?} 提权 {elevated} 展开 {expanded} 宽 {w}：工具栏最小宽度 {need} 超出侧边栏右侧的 {}",
                     w as f32 - side
                 );
             }
             // 字体没加载时文字宽度为 0，上面的检查会形同虚设。只有进程页的工具栏含与文字宽度有关的搜索框。
-            if page == 0 {
+            if page == Page::Processes {
                 assert!(ui.get_toolbar_min_width() > 250.0, "文字宽度异常，字体可能没有加载");
             }
         }
@@ -75,7 +75,7 @@ fn narrow_startup_search_accepts_ctrl_f_and_escape() {
     let ui = headless_window();
     let window = ui.window();
     window.set_size(LogicalSize::new(760.0, 480.0));
-    ui.set_page(3);
+    ui.set_page(Page::Startup);
     settle(&ui);
     ui.invoke_show_selected();
     let press = |text: slint::SharedString| {
@@ -89,5 +89,5 @@ fn narrow_startup_search_accepts_ctrl_f_and_escape() {
     assert_eq!(ui.global::<crate::StartupData>().get_filter(), "a");
     press(Key::Escape.into());
     assert!(ui.global::<crate::StartupData>().get_filter().is_empty());
-    assert_eq!(ui.get_page(), 3);
+    assert_eq!(ui.get_page(), Page::Startup);
 }

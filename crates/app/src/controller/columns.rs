@@ -13,7 +13,7 @@ use crate::column_motion::{Motion, animations_enabled};
 use crate::sampling::Command;
 use crate::details::{self, InfoWorker, SigWorker, Shown, needs_eco, needs_gpu, needs_services};
 use crate::tables::{self, Table, Tables};
-use crate::{AppWindow, Columns, DetailChoice, DetailHeader, TableLayout};
+use crate::{AppWindow, Columns, DetailChoice, DetailHeader, Page, TableLayout};
 
 /// 详细信息列在排序序号中的起点：序号 = 100 + 列在 `DetailColumn::ALL` 中的位置。
 pub const SORT_BASE: i32 = 100;
@@ -300,10 +300,10 @@ impl Controller {
         let Some(ui) = self.ui.upgrade() else { return false };
         let page = ui.get_page();
         match name {
-            tables::PROCESS => page == 0,
-            "startup" => page == 3,
-            "services" => page == super::SERVICES_PAGE,
-            "connections" => page == 5,
+            tables::PROCESS => page == Page::Processes,
+            "startup" => page == Page::Startup,
+            "services" => page == Page::Services,
+            "connections" => page == Page::Connections,
             "gpu_memory" => ui.global::<crate::GpuMemoryData>().get_open(),
             _ => {
                 let tab = match name {

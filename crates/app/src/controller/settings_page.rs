@@ -10,6 +10,7 @@ use slint::ComponentHandle;
 use tml_core::{Autostart, AutostartError, AutostartKey, IfeoError, Registration};
 
 use super::Controller;
+use super::background::spawn_then;
 use crate::sampling::Command;
 use crate::texts;
 use crate::{AppWindow, SettingsData};
@@ -176,16 +177,14 @@ impl Controller {
         let custom = url != tml_core::update::LATEST_RELEASE_API;
         self.log.borrow_mut().line(format!("检查更新 开始 自定义地址={custom}"));
         let started = std::time::Instant::now();
-        let spawned = std::thread::Builder::new().name("check-update".into()).spawn(move || {
-            let result = tml_core::update::check_for_update(env!("CARGO_PKG_VERSION"), &url);
-            let elapsed = started.elapsed();
-            let _ = slint::invoke_from_event_loop(move || {
-                let controller = crate::CONTROLLER.with(|c| c.borrow().clone());
-                if let Some(c) = controller {
-                    c.finish_check_update(result, elapsed, exit_after);
-                }
-            });
-        });
+        let spawned = spawn_then(
+            "check-update",
+            move || {
+                let result = tml_core::update::check_for_update(env!("CARGO_PKG_VERSION"), &url);
+                (result, started.elapsed())
+            },
+            move |c, (result, elapsed)| c.finish_check_update(result, elapsed, exit_after),
+        );
         if let Err(e) = spawned {
             let error = tml_core::update::UpdateError::Network(e.into());
             self.finish_check_update(Err(error), started.elapsed(), exit_after);
@@ -319,15 +318,11 @@ impl Controller {
         }
         self.settings_data(|d| d.set_taskmgr_busy(true));
         self.log.borrow_mut().line(format!("接管任务管理器 设为={on}"));
-        let spawned = std::thread::Builder::new().name("taskmgr-ifeo".into()).spawn(move || {
-            let result = tml_core::set_replace_taskmgr(on, false);
-            let _ = slint::invoke_from_event_loop(move || {
-                let controller = crate::CONTROLLER.with(|c| c.borrow().clone());
-                if let Some(c) = controller {
-                    c.finish_replace_taskmgr(on, result);
-                }
-            });
-        });
+        let spawned = spawn_then(
+            "taskmgr-ifeo",
+            move || tml_core::set_replace_taskmgr(on, false),
+            move |c, result| c.finish_replace_taskmgr(on, result),
+        );
         if let Err(e) = spawned {
             self.finish_replace_taskmgr(on, Err(IfeoError::ThreadSpawnFailed(e.into())));
         }

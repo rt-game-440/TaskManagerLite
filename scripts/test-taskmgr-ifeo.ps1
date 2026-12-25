@@ -10,7 +10,7 @@ $exePath = (Resolve-Path $Exe).Path
 $name = "e2e-$PID-$(Get-Random)"
 $testKey = "Software\TaskManagerLite-test\$name\Taskmgr.exe"
 $psKey = "HKCU:\$testKey"
-$failures = New-Object System.Collections.Generic.List[string]
+. "$PSScriptRoot/lib/check-list.ps1"
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "tml-ifeo-$name"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 # 登记前会检查 exe 及目录是否可被 Everyone/Users 写入；仓库构建目录的 ACL 因机器而异，
@@ -19,10 +19,6 @@ $dirA = Join-Path $tmp 'a'
 New-Item -ItemType Directory -Force $dirA | Out-Null
 Copy-Item $exePath (Join-Path $dirA 'TaskManagerLite.exe')
 $exePath = Join-Path $dirA 'TaskManagerLite.exe'
-
-function Check($ok, $msg) {
-    if ($ok) { "  通过：$msg" } else { "  失败：$msg"; $script:failures.Add($msg) }
-}
 
 # 运行 exe 的开关并返回退出码（界面子系统程序，必须 -Wait 才拿得到退出码）。
 function Run($exe, [string[]]$argList) {

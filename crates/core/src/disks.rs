@@ -1,7 +1,10 @@
 //! 物理磁盘拓扑与按实例性能计数器。卷容量不会当作物理磁盘容量。
 use std::collections::BTreeMap;
-use windows::Win32::System::Performance::*;
-use windows::core::PCWSTR;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::Performance::PDH_HCOUNTER;
+
+use crate::pdh::{Query, counter_array};
+use crate::win::{OwnedHandle, wide};
 
 #[derive(Debug, Clone, Default)]
 pub struct DiskVolume {
@@ -47,7 +50,6 @@ unsafe extern "system" {
         flags: u32,
         template: isize,
     ) -> isize;
-    fn CloseHandle(handle: isize) -> i32;
     fn DeviceIoControl(
         handle: isize,
         code: u32,
@@ -79,21 +81,19 @@ unsafe extern "system" {
         fs_len: u32,
     ) -> i32;
 }
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
-struct Device(isize);
+struct Device(OwnedHandle);
 impl Device {
     fn open(path: &str) -> Option<Self> {
         let h = unsafe { CreateFileW(wide(path).as_ptr(), 0, 7, std::ptr::null(), 3, 0, 0) };
-        (h != -1).then_some(Self(h))
+        // 失败值是 INVALID_HANDLE_VALUE（-1），不是 null。
+        (h != -1).then(|| Self(OwnedHandle::from_raw(HANDLE(h as *mut _))))
     }
     fn query(&self, code: u32, input: &[u8]) -> Option<Vec<u8>> {
         let mut out = vec![0u8; 65536];
         let mut n = 0;
         (unsafe {
             DeviceIoControl(
-                self.0,
+                self.0.raw().0 as isize,
                 code,
                 input.as_ptr(),
                 input.len() as u32,
@@ -107,13 +107,6 @@ impl Device {
                 out.truncate(n as usize);
                 out
             })
-    }
-}
-impl Drop for Device {
-    fn drop(&mut self) {
-        unsafe {
-            CloseHandle(self.0);
-        }
     }
 }
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
@@ -218,7 +211,7 @@ fn volumes(disks: &mut BTreeMap<u32, PhysicalDisk>) {
 }
 
 pub(crate) struct PhysicalCounters {
-    query: PDH_HQUERY,
+    query: Query,
     counters: [PDH_HCOUNTER; 4],
     ready: bool,
     topology: BTreeMap<u32, PhysicalDisk>,
@@ -228,42 +221,29 @@ pub(crate) struct PhysicalCounters {
 unsafe impl Send for PhysicalCounters {}
 impl PhysicalCounters {
     pub fn open() -> Option<Self> {
-        unsafe {
-            let mut query = PDH_HQUERY::default();
-            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
-                return None;
-            }
-            let mut this = Self {
-                query,
-                counters: [PDH_HCOUNTER::default(); 4],
-                ready: false,
-                topology: BTreeMap::new(),
-                refresh: None,
-                previous: Default::default(),
-            };
-            for (c, name) in this.counters.iter_mut().zip([
-                "% Idle Time",
-                "Avg. Disk sec/Transfer",
-                "Disk Read Bytes/sec",
-                "Disk Write Bytes/sec",
-            ]) {
-                if PdhAddEnglishCounterW(
-                    query,
-                    PCWSTR(wide(&format!(r"\PhysicalDisk(*)\{name}")).as_ptr()),
-                    0,
-                    c,
-                ) != 0
-                {
-                    return None;
-                }
-            }
-            PdhCollectQueryData(query);
-            Some(this)
+        let mut query = Query::open().ok()?;
+        let mut counters = [PDH_HCOUNTER::default(); 4];
+        for (c, name) in counters.iter_mut().zip([
+            "% Idle Time",
+            "Avg. Disk sec/Transfer",
+            "Disk Read Bytes/sec",
+            "Disk Write Bytes/sec",
+        ]) {
+            *c = query.counter(&format!(r"\PhysicalDisk(*)\{name}")).ok()?;
         }
+        let _ = query.collect();
+        Some(Self {
+            query,
+            counters,
+            ready: false,
+            topology: BTreeMap::new(),
+            refresh: None,
+            previous: Default::default(),
+        })
     }
     pub fn sample(&mut self) -> Vec<PhysicalDisk> {
         unsafe {
-            PdhCollectQueryData(self.query);
+            let _ = self.query.collect();
             let mut disks = BTreeMap::new();
             let refresh = self.refresh.is_none_or(|t| t.elapsed().as_secs() >= 5);
             let mut discovered=false;
@@ -271,27 +251,10 @@ impl PhysicalCounters {
                 self.topology.clear();
             }
             for (index, c) in self.counters.iter().enumerate() {
-                let (mut bytes, mut count) = (0, 0);
-                PdhGetFormattedCounterArrayW(*c, PDH_FMT_DOUBLE, &mut bytes, &mut count, None);
-                if bytes == 0 {
+                let Ok(array) = counter_array(*c) else {
                     continue;
-                }
-                // u64 backing guarantees alignment for PDH structures.
-                let mut buffer = vec![0u64; (bytes as usize).div_ceil(8)];
-                if PdhGetFormattedCounterArrayW(
-                    *c,
-                    PDH_FMT_DOUBLE,
-                    &mut bytes,
-                    &mut count,
-                    Some(buffer.as_mut_ptr().cast()),
-                ) != 0
-                {
-                    continue;
-                }
-                for item in std::slice::from_raw_parts(
-                    buffer.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(),
-                    count as usize,
-                ) {
+                };
+                for item in array.items() {
                     let Ok(name) = item.szName.to_string() else {
                         continue;
                     };
@@ -335,14 +298,6 @@ impl PhysicalCounters {
         }
     }
 }
-impl Drop for PhysicalCounters {
-    fn drop(&mut self) {
-        unsafe {
-            PdhCloseQuery(self.query);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

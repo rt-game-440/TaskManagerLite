@@ -2,14 +2,14 @@
 //! 页面可见时随每次完整采样刷新，离开页面后不再刷新。
 
 use crate::i18n::{tr, trf};
+use super::background::spawn_then;
+use super::list::{Sequence, next_descending, sync_rows};
 use super::*;
 use crate::texts;
 use crate::{ConnectionData, ConnectionRow};
 use std::cmp::Ordering;
 use tml_core::connections::{Connection, ConnectionError, ConnectionKey};
 
-/// 连接页的页面编号（与 app.slint 中的 `page` 一致）。
-pub const CONNECTIONS_PAGE: i32 = 5;
 
 /// 自动化验收：设置后每次刷新把全部连接写到该文件（制表符分隔，覆盖写），并在日志里记一行刷新。
 const DUMP_ENV: &str = "TML_CONNECTIONS_DUMP";
@@ -25,9 +25,8 @@ pub(super) struct ConnectionsState {
     rows: Rc<VecModel<ConnectionRow>>,
     /// 后台枚举正在进行（周期刷新时跳过）。
     loading: Cell<bool>,
-    /// 每次后台枚举的序号；只应用不早于已应用结果的那次。
-    issued: Cell<u64>,
-    applied: Cell<u64>,
+    /// 后台枚举的序号。
+    seq: Sequence,
     /// 上次写进日志的连接数，变化时才记录。
     logged: Cell<Option<usize>>,
     /// 自动化验收：`--connections-action <动作>`，首次列出连接后执行。
@@ -69,7 +68,7 @@ impl Controller {
                 && let Some(ui) = c.ui.upgrade()
             {
                 let d = ui.global::<ConnectionData>();
-                d.set_descending(d.get_sort_key() == key && !d.get_descending());
+                d.set_descending(next_descending(d.get_sort_key(), d.get_descending(), key));
                 d.set_sort_key(key);
                 c.show_connections();
             }
@@ -103,7 +102,7 @@ impl Controller {
             }
         });
         // 恢复到连接页时，组件的 init 可能早于回调绑定。
-        if ui.get_page() == CONNECTIONS_PAGE {
+        if ui.get_page() == Page::Connections {
             self.connections_work();
         }
     }
@@ -112,14 +111,14 @@ impl Controller {
     pub fn queue_connections_action(&self, spec: &str) {
         *self.connections.hook.borrow_mut() = Some(spec.to_owned());
         if let Some(ui) = self.ui.upgrade() {
-            ui.set_page(CONNECTIONS_PAGE);
+            ui.set_page(Page::Connections);
         }
     }
 
     /// 每次完整采样后调用：连接页可见时按采样间隔刷新，不可见时什么也不做。
     pub(super) fn connections_tick(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if ui.get_page() != CONNECTIONS_PAGE || self.connections.loading.get() {
+        if ui.get_page() != Page::Connections || self.connections.loading.get() {
             return;
         }
         self.connections_work();
@@ -127,21 +126,17 @@ impl Controller {
 
     /// 后台枚举连接表。
     fn connections_work(&self) {
-        let seq = self.connections.issued.get() + 1;
-        self.connections.issued.set(seq);
+        let seq = self.connections.seq.issue();
         self.connections.loading.set(true);
-        let work = std::thread::Builder::new().name("connections".into()).spawn(move || {
-            let started = Instant::now();
-            let result = tml_core::connections::list();
-            let elapsed = started.elapsed();
-            let _ = slint::invoke_from_event_loop(move || {
-                crate::CONTROLLER.with(|cell| {
-                    if let Some(c) = cell.borrow().clone() {
-                        c.connections_done(seq, result, elapsed);
-                    }
-                });
-            });
-        });
+        let work = spawn_then(
+            "connections",
+            || {
+                let started = Instant::now();
+                let result = tml_core::connections::list();
+                (result, started.elapsed())
+            },
+            move |c, (result, elapsed)| c.connections_done(seq, result, elapsed),
+        );
         if let Err(e) = work {
             self.connections.loading.set(false);
             if let Some(ui) = self.ui.upgrade() {
@@ -153,13 +148,12 @@ impl Controller {
 
     fn connections_done(&self, seq: u64, result: Result<Vec<Connection>, ConnectionError>, elapsed: Duration) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if seq == self.connections.issued.get() {
+        if self.connections.seq.is_latest(seq) {
             self.connections.loading.set(false);
         }
-        if seq < self.connections.applied.get() {
+        if !self.connections.seq.accept(seq) {
             return;
         }
-        self.connections.applied.set(seq);
         ui.global::<ConnectionData>().set_has_source(result.as_ref().is_ok_and(|entries| !entries.is_empty()));
         let dump = std::env::var_os(DUMP_ENV);
         match result {
@@ -205,7 +199,7 @@ impl Controller {
     /// 图标到达后刷新连接页里用到它的行；页面不可见时不做（进入页面时会整体重建）。
     pub(super) fn update_connection_icons(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if ui.get_page() != CONNECTIONS_PAGE {
+        if ui.get_page() != Page::Connections {
             return;
         }
         let s = self.state.borrow();
@@ -239,23 +233,10 @@ impl Controller {
         let selected = self
             .selected_connection()
             .and_then(|old| entries.iter().position(|e| e.conn.key() == old.conn.key()));
-        let rows = &self.connections.rows;
-        let old = rows.row_count();
         let state = self.state.borrow();
-        for (i, e) in entries.iter().enumerate() {
-            let row = connection_row(e, self.connection_icon(&state, e));
-            if i < old {
-                if rows.row_data(i).as_ref() != Some(&row) {
-                    rows.set_row_data(i, row);
-                }
-            } else {
-                rows.push(row);
-            }
-        }
+        let rows: Vec<_> = entries.iter().map(|e| connection_row(e, self.connection_icon(&state, e))).collect();
         drop(state);
-        for i in (entries.len()..old).rev() {
-            rows.remove(i);
-        }
+        sync_rows(&self.connections.rows, rows);
         *self.connections.entries.borrow_mut() = entries;
         data.set_selected(selected.map_or(-1, |i| i as i32));
     }
@@ -266,7 +247,7 @@ impl Controller {
         let Some(ui) = self.ui.upgrade() else { return };
         let pid = shown.conn.pid;
         if pid != 0 && self.reveal_pid(pid) {
-            ui.set_page(0);
+            ui.set_page(Page::Processes);
             ui.invoke_show_selected();
             let chosen = self.state.borrow().selected.map(|k| k.pid);
             self.log.borrow_mut().line(format!(
@@ -544,14 +525,14 @@ mod tests {
         slint::platform::set_platform(Box::new(Headless(window))).expect("每个测试线程只设置一次平台");
         let ui = AppWindow::new().expect("创建界面");
         let pages: Vec<i32> = ["1", "2", "3", "4", "5", "6", "7", "0"].iter().map(|k| ui.invoke_shortcut_page_of((*k).into())).collect();
-        assert_eq!(pages, [0, 1, 3, 4, CONNECTIONS_PAGE, 2, -1, -1]);
-        for page in [SERVICES_PAGE, CONNECTIONS_PAGE] {
+        assert_eq!(pages, [0, 1, 3, 4, Page::Connections.number(), 2, -1, -1]);
+        for page in [Page::Services, Page::Connections] {
             ui.set_page(page);
             for w in [760u32, 800, 900, 1080, 1400] {
                 ui.window().set_size(slint::LogicalSize::new(w as f32, 600.0));
                 ui.window().dispatch_event(WindowEvent::PointerExited);
                 let room = w as f32 - ui.get_sidebar_width();
-                assert!(ui.get_toolbar_min_width() <= room + 0.01, "页面 {page} 宽 {w}：工具栏放不下");
+                assert!(ui.get_toolbar_min_width() <= room + 0.01, "页面 {page:?} 宽 {w}：工具栏放不下");
             }
         }
     }

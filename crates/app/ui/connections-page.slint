@@ -1,5 +1,6 @@
 import { Button, Palette, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+import { EmptyHint, FooterBar } from "controls.slint";
 import { ColumnHeader, TableCell, TableHeader, TableLayout, Tables } from "table.slint";
 // 一条连接（#77）。can-goto：PID 不为 0 且当前进程快照里有该进程，“转到进程”才可用。
 // icon：进程图标（#98），与进程页共用同一图标缓存；取不到时为默认图标，加载中为空白。
@@ -85,28 +86,17 @@ export component ConnectionsPage inherits Rectangle {
                     }
                 }
             }
-            if ConnectionData.no-match: Text {
-                text: @tr("没有匹配的连接");
-                color: Theme.subtle-text;
-                font-size: 14px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
+            if ConnectionData.no-match: EmptyHint { text: @tr("没有匹配的连接"); }
         }
-        Rectangle {
-            height: 52px;
-            Rectangle { x: 0px; y: 0px; width: 100%; height: 1px; background: Theme.divider; }
-            HorizontalLayout {
-                padding: 10px; spacing: 8px;
-                Text { text: ConnectionData.note; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; color: Theme.subtle-text; }
-                Rectangle {
-                    width: goto.preferred-width;
-                    goto := Button {
-                        y: (parent.height - self.height) / 2; height: 32px;
-                        text: @tr("转到进程");
-                        enabled: root.has-selection && root.current.can-goto;
-                        clicked => { ConnectionData.goto-process(); }
-                    }
+        FooterBar {
+            note: ConnectionData.note;
+            Rectangle {
+                width: goto.preferred-width;
+                goto := Button {
+                    y: (parent.height - self.height) / 2; height: 32px;
+                    text: @tr("转到进程");
+                    enabled: root.has-selection && root.current.can-goto;
+                    clicked => { ConnectionData.goto-process(); }
                 }
             }
         }

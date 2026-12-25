@@ -1,30 +1,26 @@
 //! 登录启动项。仅由启动项页按需调用，状态与 Explorer 的 StartupApproved 共用。
+use crate::elevate::{self, ComScope, STARTUP_CODES, hex, unhex};
 use crate::error::{ElevationError, SystemError};
+use crate::win::wide;
 use std::{io, path::PathBuf};
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND,
-            ERROR_SUCCESS, WAIT_OBJECT_0, WIN32_ERROR,
+            ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
+            WIN32_ERROR,
         },
         System::{
             Com::{
-                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-                CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
+                CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
             },
             Registry::*,
-            Threading::{GetExitCodeProcess, WaitForSingleObject},
         },
-        UI::{
-            Shell::{
-                FOLDERID_CommonStartup, FOLDERID_Startup, IShellLinkW, KF_FLAG_DEFAULT,
-                SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath,
-                ShellExecuteExW, ShellLink,
-            },
-            WindowsAndMessaging::SW_HIDE,
+        UI::Shell::{
+            FOLDERID_CommonStartup, FOLDERID_Startup, IShellLinkW, KF_FLAG_DEFAULT,
+            SHGetKnownFolderPath, ShellLink,
         },
     },
-    core::{HSTRING, Interface, PCWSTR, w},
+    core::{HSTRING, Interface, PCWSTR},
 };
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -94,13 +90,32 @@ pub enum StartupError {
     BadState,
 }
 
+/// 可经提权子进程退出码回传的业务失败；序号即协议，只在末尾追加。
+const CHILD_REASONS: [StartupError; 5] = [
+    StartupError::InvalidEntry,
+    StartupError::EntryGone,
+    StartupError::BadNameEncoding,
+    StartupError::BadArgumentCount,
+    StartupError::BadState,
+];
+
 impl StartupError {
-    /// 提权子进程用作退出码：Win32 错误码，否则 1。
-    pub fn exit_code(&self) -> i32 {
+    /// 提权子进程的退出码，约定见 `elevate` 模块。
+    fn child_exit_code(&self) -> u32 {
         match self {
-            Self::System(e) => e.exit_code(),
-            _ => 1,
+            Self::System(e) => elevate::system_exit_code(e),
+            reason => elevate::reason_exit_code(STARTUP_CODES, &CHILD_REASONS, reason),
         }
+    }
+
+    /// 父进程把子进程的失败还原成原来的原因。
+    fn from_elevation(e: ElevationError) -> Self {
+        if let ElevationError::ChildFailed(code) = e
+            && let Some(reason) = elevate::reason_from_exit_code(STARTUP_CODES, &CHILD_REASONS, code)
+        {
+            return reason;
+        }
+        Self::Elevation(e)
     }
 }
 
@@ -171,9 +186,6 @@ impl Entry {
     }
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
 fn check(e: WIN32_ERROR) -> Result<()> {
     if e == ERROR_SUCCESS {
         Ok(())
@@ -275,19 +287,6 @@ fn state(source: u8, name: &str) -> Result<bool> {
     ))
 }
 
-struct Com(bool);
-impl Com {
-    fn new() -> Self {
-        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
-    }
-}
-impl Drop for Com {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe { CoUninitialize() }
-        }
-    }
-}
 fn folder(source: u8) -> Result<PathBuf> {
     let id = if source == 4 {
         &FOLDERID_Startup
@@ -430,7 +429,7 @@ fn folder_entries(source: u8) -> Result<Vec<Entry>> {
 
 /// 各来源独立读取；部分失败时保留其他来源的结果并返回可见的提示。
 pub fn list() -> (Vec<Entry>, Vec<SourceError>) {
-    let _com = Com::new();
+    let _com = ComScope::init();
     let mut entries = vec![];
     let mut errors = vec![];
     for source in 0..6 {
@@ -505,68 +504,13 @@ pub fn set(entry: &Entry, on: bool) -> Result<()> {
     if !entry.needs_admin() || crate::is_elevated() {
         return set_direct(entry.source.index(), &entry.name, on);
     }
-    run_elevated(&format!(
+    elevate::run_elevated(&format!(
         "--startup-set {} {} {}",
         entry.source.index(),
         u8::from(on),
         hex(&entry.name)
     ))
-    .map_err(StartupError::Elevation)
-}
-/// 名称按 UTF-8 字节转十六进制传给提权子进程，避免引号与空格转义问题。
-pub(crate) fn hex(s: &str) -> String {
-    s.as_bytes().iter().map(|b| format!("{b:02x}")).collect()
-}
-/// 解不出（长度、字符或 UTF-8 不合法）时返回 `None`。
-pub(crate) fn unhex(hex: &str) -> Option<String> {
-    if !hex.is_ascii() || hex.len() % 2 != 0 {
-        return None;
-    }
-    let bytes = (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .ok()?;
-    String::from_utf8(bytes).ok()
-}
-/// 以固定参数启动提权的本程序子进程并等待它退出；退出码非零时按 Win32 错误码返回。
-pub(crate) fn run_elevated(args: &str) -> std::result::Result<(), ElevationError> {
-    let _com = Com::new();
-    let args = HSTRING::from(args);
-    let file = HSTRING::from(std::env::current_exe()?.as_os_str());
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-        lpVerb: w!("runas"),
-        lpFile: PCWSTR(file.as_ptr()),
-        lpParameters: PCWSTR(args.as_ptr()),
-        nShow: SW_HIDE.0,
-        ..Default::default()
-    };
-    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| ElevationError::System(SystemError::from_windows(&e)))?;
-    if info.hProcess.is_invalid() {
-        return Err(ElevationError::NoHandle);
-    }
-    let result = unsafe {
-        if WaitForSingleObject(info.hProcess, 60_000) == WAIT_OBJECT_0 {
-            let mut code = 1;
-            GetExitCodeProcess(info.hProcess, &mut code)
-                .map_err(|e| ElevationError::System(SystemError::from_windows(&e)))
-                .and_then(|()| {
-                    if code == 0 {
-                        Ok(())
-                    } else {
-                        Err(ElevationError::System(SystemError::Win32(code as i32)))
-                    }
-                })
-        } else {
-            Err(ElevationError::Timeout)
-        }
-    };
-    unsafe {
-        let _ = CloseHandle(info.hProcess);
-    }
-    result
+    .map_err(StartupError::from_elevation)
 }
 pub fn run_cli(args: &[String]) -> Option<i32> {
     if args.get(1).map(String::as_str) != Some("--startup-set") {
@@ -585,7 +529,7 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
         let name = unhex(&args[4]).ok_or(StartupError::BadNameEncoding)?;
         set_direct(source, &name, on)
     })();
-    Some(result.map_or_else(|e| e.exit_code(), |()| 0))
+    Some(result.map_or_else(|e| e.child_exit_code() as i32, |()| 0))
 }
 
 #[cfg(test)]
@@ -654,12 +598,16 @@ mod tests {
     }
 
     #[test]
-    fn errors_keep_reason_and_exit_code() {
-        assert_eq!(StartupError::System(SystemError::Win32(5)).exit_code(), 5);
-        assert_eq!(StartupError::EntryGone.exit_code(), 1);
-        assert_eq!(unhex("e4b8ad"), Some("中".to_owned()));
-        assert_eq!(unhex("zz"), None);
-        assert_eq!(unhex("a"), None);
+    fn errors_survive_the_child_exit_code() {
+        assert_eq!(StartupError::System(SystemError::Win32(5)).child_exit_code(), 5);
+        for reason in CHILD_REASONS {
+            let code = reason.child_exit_code();
+            assert!(code >= elevate::CHILD_CODE_BASE, "{reason:?}");
+            assert_eq!(StartupError::from_elevation(ElevationError::ChildFailed(code)), reason);
+        }
+        for e in [ElevationError::Cancelled, ElevationError::ChildFailed(0xC000_0005)] {
+            assert_eq!(StartupError::from_elevation(e.clone()), StartupError::Elevation(e));
+        }
     }
 
     #[test]

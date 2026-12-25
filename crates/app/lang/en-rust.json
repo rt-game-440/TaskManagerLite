@@ -85,7 +85,7 @@
  "内存使用量": "Memory usage",
  "内存池": "Pool",
  "内存页": "Paging",
- "内核": "Kernel",
+ "内核": "Cores",
  "写入转储失败（可能磁盘空间不足），已删除不完整的文件：{0}": "Failed to write the dump (the disk may be full); the incomplete file was deleted: {0}",
  "写入速度": "Write speed",
  "分组": "Group",
@@ -399,5 +399,9 @@
  "高于正常": "Above normal",
  "（无法获取名称）": "(name unavailable)",
  "（需要管理员权限，请在 UAC 对话框中确认）": "(Administrator permission required; confirm in the UAC dialog)",
- "；": "; "
+ "；": "; ",
+ "CPU {0}%  内存 {1}%（{2}/{3} GB）": "CPU {0}%  Memory {1}% ({2}/{3} GB)",
+ "采样已手动暂停": "Sampling paused manually",
+ "采样已暂停，开启后台采样可持续更新": "Sampling paused; enable background sampling to keep updating",
+ "链路 {0} Mbps": "Link {0} Mbps"
 }

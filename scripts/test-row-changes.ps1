@@ -10,11 +10,7 @@ $ErrorActionPreference = 'Stop'
 $exePath = (Resolve-Path $Exe).Path
 $id = Get-Random -Maximum 99999999
 $dir = Join-Path ([System.IO.Path]::GetTempPath()) "tml-rows-$id"
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 function Run-Case($tag, $settingsJson) {
     $case = Join-Path $dir $tag
     New-Item -ItemType Directory -Force "$case/settings" | Out-Null

@@ -16,12 +16,9 @@ $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "tml-installer-$id"
 $appDir = Join-Path $tmp 'app'
 $appExe = Join-Path $appDir 'TaskManagerLite.exe'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "TaskManagerLite (test $id).lnk"
-$failures = New-Object System.Collections.Generic.List[string]
+. "$PSScriptRoot/lib/check-list.ps1"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 
-function Check($ok, $msg) {
-    if ($ok) { "  通过：$msg" } else { "  失败：$msg"; $script:failures.Add($msg) }
-}
 function Debugger { (Get-ItemProperty -Path $ifeoKey -Name Debugger -ErrorAction SilentlyContinue).Debugger }
 function AutostartValue($sub) { (Get-ItemProperty -Path "HKCU:\$autoBase\$sub" -Name TaskManagerLite -ErrorAction SilentlyContinue).TaskManagerLite }
 

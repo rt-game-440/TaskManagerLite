@@ -4,11 +4,11 @@
 
 A Windows Task Manager rewritten in Rust with [Slint](https://slint.dev): fast cold start, low idle overhead, and a polished UI.
 
-![Processes (dark)](docs/images/processes-dark.png)
+![Processes (dark)](docs/images/en/processes-dark.png)
 
 | Performance | Services |
 | --- | --- |
-| ![Performance: CPU (dark)](docs/images/performance-cpu-dark.png) | ![Services page (dark)](docs/images/services-dark.png) |
+| ![Performance: CPU (dark)](docs/images/en/performance-cpu-dark.png) | ![Services page (dark)](docs/images/en/services-dark.png) |
 
 ## Features
 
@@ -28,11 +28,11 @@ A Windows Task Manager rewritten in Rust with [Slint](https://slint.dev): fast c
 
 | Startup apps | Mini mode | Settings |
 | --- | --- | --- |
-| ![Startup apps (dark)](docs/images/startup-dark.png) | ![Mini mode (dark)](docs/images/mini-dark.png) | ![Settings (dark)](docs/images/settings-dark.png) |
+| ![Startup apps (dark)](docs/images/en/startup-dark.png) | ![Mini mode (dark)](docs/images/en/mini-dark.png) | ![Settings (dark)](docs/images/en/settings-dark.png) |
 
 | GPU | Light theme |
 | --- | --- |
-| ![GPU (dark)](docs/images/performance-gpu-dark.png) | ![Processes (light)](docs/images/processes-light.png) |
+| ![GPU (dark)](docs/images/en/performance-gpu-dark.png) | ![Processes (light)](docs/images/en/processes-light.png) |
 
 </details>
 

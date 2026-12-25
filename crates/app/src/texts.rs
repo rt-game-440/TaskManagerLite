@@ -223,9 +223,11 @@ pub fn media_type(kind: MediaType) -> &'static str {
     }
 }
 
-/// 系统错误的描述：操作系统给出的文字，原样显示。
+/// 提权失败的原因；系统错误用操作系统给出的文字，原样显示。
 fn elevation_error(e: &ElevationError) -> String {
     match e {
+        ElevationError::Cancelled => tr("已取消管理员授权").into(),
+        ElevationError::ChildFailed(code) => trf("提权子进程失败（退出码 {0}）", &[&format!("0x{code:08X}")]),
         ElevationError::System(e) => e.to_string(),
         ElevationError::NoHandle => tr("提权进程没有返回句柄").into(),
         ElevationError::Timeout => tr("等待提权超时，请刷新核对状态").into(),
@@ -994,6 +996,16 @@ mod tests {
         // 枚举失败的提示用来源编号。
         let source = SourceError { source: StartupSource::HklmRun32, error: StartupError::System(SystemError::Win32(5)) };
         assert_eq!(startup_source_error(&source), format!("来源 3 读取失败：{}", std::io::Error::from_raw_os_error(5)));
+    }
+
+    #[test]
+    fn elevation_cancel_and_crash_have_their_own_text() {
+        let cancelled = ServiceError::Elevation(ElevationError::Cancelled);
+        assert_eq!(service_failed(Action::Stop, "X", &cancelled), "无法停止服务“X”：已取消管理员授权");
+        assert_eq!(service_error(&cancelled), ifeo_error(&IfeoError::Cancelled));
+        assert_eq!(startup_error(&StartupError::Elevation(ElevationError::Cancelled)), "已取消管理员授权");
+        let crashed = StartupError::Elevation(ElevationError::ChildFailed(0xC000_0005));
+        assert_eq!(startup_error(&crashed), "提权子进程失败（退出码 0xC0000005）");
     }
 
     #[test]

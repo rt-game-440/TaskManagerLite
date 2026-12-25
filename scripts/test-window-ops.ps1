@@ -16,6 +16,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/wait.ps1"
+. "$PSScriptRoot/lib/log.ps1"
+. "$PSScriptRoot/lib/hook-app.ps1"
 $exePath = (Resolve-Path $Exe).Path
 $id = Get-Random -Maximum 99999999
 $dir = Join-Path ([System.IO.Path]::GetTempPath()) "tml-winops-$id"
@@ -42,19 +45,9 @@ public static class TmlWin {
 }
 '@
 
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 
-function Log-Text {
-    $t = ''
-    Get-ChildItem $logDir -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
-        $t += (Get-Content $_.FullName -Raw -Encoding utf8)
-    }
-    $t
-}
+function Log-Text { Read-AllLogs $logDir }
 
 $script:errCount = 0
 function Run-App($action, $pid_, $extra = ':group') {
@@ -62,23 +55,6 @@ function Run-App($action, $pid_, $extra = ':group') {
     $err = Join-Path $dir ("err-{0}.txt" -f $script:errCount)
     $p = Start-Process $exePath -ArgumentList '--menu-action', "${action}:${pid_}${extra}" -PassThru -RedirectStandardError $err
     [pscustomobject]@{ Proc = $p; Err = $err }
-}
-function Stderr-Text($app) {
-    if (Test-Path $app.Err) {
-        $t = Get-Content $app.Err -Raw -Encoding utf8
-        if ($t) { return $t }
-    }
-    ''
-}
-function Stop-App($app) { if ($app -and $app.Proc -and -not $app.Proc.HasExited) { $app.Proc.Kill(); $app.Proc.WaitForExit() } }
-function Wait-For($probe, $seconds) {
-    $end = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $end) {
-        $v = & $probe
-        if ($v) { return $v }
-        Start-Sleep -Milliseconds 300
-    }
-    return $null
 }
 # 窗口操作日志行数（成功 / 失败 / 闪烁任务栏 / 拒绝），用来等一个钩子实例执行完动作。
 function Op-Lines { ([regex]::Matches((Log-Text), '窗口操作 (成功|失败|闪烁任务栏|拒绝)')).Count }

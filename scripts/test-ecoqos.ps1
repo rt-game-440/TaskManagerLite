@@ -12,6 +12,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/wait.ps1"
+. "$PSScriptRoot/lib/process.ps1"
+. "$PSScriptRoot/lib/log.ps1"
+. "$PSScriptRoot/lib/app-row.ps1"
 if ([Environment]::OSVersion.Version.Build -lt 16299) { '系统低于 Windows 10 1709，跳过'; exit 0 }
 $exePath = (Resolve-Path $Exe).Path
 $id = Get-Random -Maximum 99999999
@@ -48,32 +52,12 @@ public static class TmlEco {
 }
 '@
 
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 
-function Log-Text {
-    $t = ''
-    Get-ChildItem $logDir -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
-        $t += (Get-Content $_.FullName -Raw -Encoding utf8)
-    }
-    $t
-}
+function Log-Text { Read-AllLogs $logDir }
 
 function Run-App($action, $pid_, $arg, $extra = '') {
     Start-Process $exePath -ArgumentList '--menu-action', "${action}:${pid_}:${arg}${extra}" -PassThru
-}
-function Stop-App($p) { if ($p -and -not $p.HasExited) { $p.Kill(); $p.WaitForExit() } }
-function Wait-For($probe, $seconds) {
-    $end = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $end) {
-        $v = & $probe
-        if ($v) { return $v }
-        Start-Sleep -Milliseconds 300
-    }
-    return $null
 }
 
 $child = $null
@@ -125,15 +109,7 @@ try {
 
     # 应用行：一个有可见窗口的 PowerShell（WinForms 窗体）带一个 ping 孙进程，分组视图里是一个应用行。
     $marker = "tml-eco-app-$id"
-    $script = @"
-Add-Type -AssemblyName System.Windows.Forms
-`$p = Start-Process '$target' -ArgumentList '-t','-w','7777','127.0.0.1' -WindowStyle Hidden -PassThru
-`$f = New-Object System.Windows.Forms.Form
-`$f.Text = '$marker'
-`$f.Add_FormClosed({ try { `$p.Kill() } catch {} })
-[System.Windows.Forms.Application]::Run(`$f)
-"@
-    $parent = Start-Process pwsh -ArgumentList '-NoProfile', '-Command', $script -PassThru
+    $parent = Start-AppRowParent $target $marker
     $grand = Wait-For {
         Get-CimInstance Win32_Process -Filter "ParentProcessId=$($parent.Id)" -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -eq $name } | Select-Object -First 1

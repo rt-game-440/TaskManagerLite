@@ -25,7 +25,8 @@ use windows::Win32::System::Threading::{
     SetProcessInformation,
 };
 
-use crate::control::{EndError, OwnedHandle, live_handle, open};
+use crate::control::{EndError, live_handle, open};
+use crate::win::OwnedHandle;
 use crate::error::SystemError;
 use crate::snapshot::ProcessKey;
 
@@ -120,8 +121,7 @@ impl ProcessControlError {
             Self::Gone => ERROR_INVALID_PARAMETER.0 as i32,
             Self::AccessDenied => ERROR_ACCESS_DENIED.0 as i32,
             Self::EmptyAffinity | Self::OutsideProcessorGroup | Self::Protected | Self::Unsupported => 0,
-            Self::System(SystemError::Win32(code)) => *code,
-            Self::System(SystemError::Other { code, .. }) => *code,
+            Self::System(e) => e.code(),
         }
     }
 }

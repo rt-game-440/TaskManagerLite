@@ -25,11 +25,7 @@ if (-not $Out) { $Out = $dir }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $env:TML_LOG_DIR = Join-Path $dir 'logs'
 
-$results = @()
-function Check($label, [bool]$ok, $detail = '') {
-    $script:results += [pscustomobject]@{ Name = $label; Ok = $ok; Detail = $detail }
-    "{0} {1} {2}" -f ($(if ($ok) { '通过' } else { '失败' })), $label, $detail
-}
+. "$PSScriptRoot/lib/check-results.ps1"
 
 # 运行钩子并返回标准错误文本。
 function Run-Details($pid_, $shot) {

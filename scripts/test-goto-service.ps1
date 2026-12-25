@@ -19,10 +19,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-goto-service-$(Get-Random)"
 New-Item -ItemType Directory -Force $root | Out-Null
-$failures = New-Object System.Collections.Generic.List[string]
-function Check($ok, $msg) {
-    if ($ok) { "  通过：$msg" } else { "  失败：$msg"; $script:failures.Add($msg) }
-}
+. "$PSScriptRoot/lib/check-list.ps1"
 function Names-Of($pid0) {
     @(Get-CimInstance Win32_Service | Where-Object { $_.ProcessId -eq $pid0 } | ForEach-Object { $_.Name } |
         Sort-Object { $_.ToLowerInvariant() })

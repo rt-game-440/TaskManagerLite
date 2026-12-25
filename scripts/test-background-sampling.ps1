@@ -9,52 +9,31 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/app.ps1"
+. "$PSScriptRoot/lib/window.ps1"
 $exePath = (Resolve-Path $Exe).Path
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class Win {
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
-    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
-}
-'@
 
 $root = Join-Path ([System.IO.Path]::GetTempPath()) "tml-bgsample-$(Get-Random)"
 New-Item -ItemType Directory -Force $root | Out-Null
-$failures = New-Object System.Collections.Generic.List[string]
-function Check($ok, $msg) {
-    if ($ok) { "  通过：$msg" } else { "  失败：$msg"; $script:failures.Add($msg) }
-}
+. "$PSScriptRoot/lib/check-list.ps1"
 
 # 返回 @{ CpuPercent; Report }：最小化期间占整机的 CPU 百分比，以及还原后日志里的“恢复可见”行。
 function Run-Case([bool]$background) {
     $name = if ($background) { 'on' } else { 'off' }
-    $settingsDir = Join-Path $root "settings-$name"
-    $logDir = Join-Path $root "logs-$name"
-    New-Item -ItemType Directory -Force $settingsDir, $logDir | Out-Null
     $json = if ($background) { '{"background_sampling": true}' } else { '{}' }
-    Set-Content -Path (Join-Path $settingsDir 'settings.json') -Value $json -Encoding utf8
-    $env:TML_SETTINGS_DIR = $settingsDir
-    $env:TML_LOG_DIR = $logDir
+    $logDir = (New-AppEnv $root $name $json).LogDir
     $p = Start-Process -FilePath $exePath -ArgumentList '--allow-multiple' -PassThru
     try {
-        $h = [IntPtr]::Zero
-        for ($i = 0; $i -lt 150 -and $h -eq [IntPtr]::Zero; $i++) {
-            Start-Sleep -Milliseconds 100
-            $p.Refresh()
-            if ($p.HasExited) { throw "进程提前退出，退出码 $($p.ExitCode)" }
-            $h = $p.MainWindowHandle
-        }
+        $h = Wait-MainWindow $p 150
         if ($h -eq [IntPtr]::Zero) { throw '等不到主窗口' }
         Start-Sleep -Seconds 4   # 先在前台积累几秒曲线
-        [void][Win]::ShowWindow($h, 6)   # SW_MINIMIZE
+        [void][TmlWindow]::ShowWindow($h, 6)   # SW_MINIMIZE
         Start-Sleep -Milliseconds 1500    # 可见性轮询周期 300 ms，等它生效并让开销稳定
-        if (-not [Win]::IsIconic($h)) { throw '窗口没有最小化' }
+        if (-not [TmlWindow]::IsIconic($h)) { throw '窗口没有最小化' }
         $p.Refresh(); $cpu0 = $p.TotalProcessorTime.TotalMilliseconds
         Start-Sleep -Seconds $HiddenSeconds
         $p.Refresh(); $cpu1 = $p.TotalProcessorTime.TotalMilliseconds
-        [void][Win]::ShowWindow($h, 9)   # SW_RESTORE
+        [void][TmlWindow]::ShowWindow($h, 9)   # SW_RESTORE
         Start-Sleep -Seconds 3
         $log = Get-ChildItem $logDir -Filter *.log | Select-Object -First 1
         $report = (Get-Content $log.FullName -Raw -Encoding utf8) -split "`r?`n" | Where-Object { $_ -match '恢复可见' } | Select-Object -Last 1

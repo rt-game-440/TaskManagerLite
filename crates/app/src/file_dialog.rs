@@ -4,7 +4,7 @@
 //! 对话框自己跑消息循环，会阻塞调用线程：调用方应在后台线程里调用，并把主窗口句柄作为所有者传入（使它成为模态）。
 
 use std::ffi::OsString;
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::HWND;
@@ -13,6 +13,8 @@ use windows::Win32::UI::Controls::Dialogs::{
     OFN_NOREADONLYRETURN, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
 use windows::core::{PCWSTR, PWSTR};
+
+use tml_core::wide;
 
 /// 路径缓冲区长度（UTF-16 单元）；`MAX_PATH` 之上留足长路径的余量。
 const PATH_BUFFER: usize = 4096;
@@ -36,15 +38,11 @@ fn path_from_buffer(buffer: &[u16]) -> Option<PathBuf> {
     (len > 0).then(|| PathBuf::from(OsString::from_wide(&buffer[..len])))
 }
 
-fn wide_nul(text: &str) -> Vec<u16> {
-    std::ffi::OsStr::new(text).encode_wide().chain(std::iter::once(0)).collect()
-}
-
 /// 弹出“打开文件”对话框，返回所选文件的路径；用户取消（或出错）时为 `None`。
 /// `owner` 为所有者窗口句柄（`HWND` 的数值，0 表示没有所有者）。
 pub fn pick_file(owner: isize, title: &str, filters: &[(&str, &str)]) -> Option<PathBuf> {
     let filter = filter_string(filters);
-    let title = wide_nul(title);
+    let title = wide(title);
     let mut buffer = vec![0u16; PATH_BUFFER];
     let mut ofn = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
@@ -76,8 +74,8 @@ pub fn pick_save_file(
     filters: &[(&str, &str)],
 ) -> Option<PathBuf> {
     let filter = filter_string(filters);
-    let title = wide_nul(title);
-    let ext = wide_nul(default_ext);
+    let title = wide(title);
+    let ext = wide(default_ext);
     let mut buffer = vec![0u16; PATH_BUFFER];
     // 预填文件名；留出结尾的 0。
     for (slot, c) in buffer.iter_mut().zip(default_name.encode_utf16().take(PATH_BUFFER - 1)) {

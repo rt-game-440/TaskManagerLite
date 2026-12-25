@@ -9,6 +9,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/wait.ps1"
 $exePath = (Resolve-Path $Exe).Path
 
 Add-Type @'
@@ -47,11 +48,6 @@ function WaitWindow($p, $sec = 10) {
     [IntPtr]::Zero
 }
 function ForegroundPid { $pid2 = 0; [void][Win]::GetWindowThreadProcessId([Win]::GetForegroundWindow(), [ref]$pid2); [int]$pid2 }
-function WaitUntil($cond, $sec) {
-    $end = (Get-Date).AddSeconds($sec)
-    while ((Get-Date) -lt $end) { if (& $cond) { return $true }; Start-Sleep -Milliseconds 100 }
-    [bool](& $cond)
-}
 function StopAll {
     foreach ($p in $script:started) { try { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(3000) } } catch {} }
     $script:started = @()

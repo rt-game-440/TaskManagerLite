@@ -1,12 +1,12 @@
 use crate::i18n::{tr, trf};
+use super::background::spawn_then;
+use super::list::{Sequence, next_descending, sync_rows};
 use super::*;
 use crate::{ServiceData, ServiceRow};
 use std::sync::{Arc, Mutex};
 use crate::texts;
 use tml_core::services::{Action, Service, ServiceError, ServiceList, StartType, StartTypeBlock};
 
-/// 服务页的页面编号（与 app.slint 中的 `page` 一致）。
-pub const SERVICES_PAGE: i32 = 4;
 
 /// 服务页的界面线程状态。
 #[derive(Default)]
@@ -21,9 +21,8 @@ pub(super) struct ServicesState {
     list: Arc<Mutex<ServiceList>>,
     /// 后台枚举正在进行（周期刷新时跳过）。
     loading: Cell<bool>,
-    /// 每次后台工作的序号；只应用不早于已应用结果的那次，避免慢的旧枚举覆盖操作后的新状态。
-    issued: Cell<u64>,
-    applied: Cell<u64>,
+    /// 后台工作的序号，避免慢的旧枚举覆盖操作后的新状态。
+    seq: Sequence,
     /// 上次写进日志的服务数，变化时才记录。
     logged: Cell<usize>,
     /// 自动化验收：`--service-action <动作>:<服务名>`，首次列出服务后执行。
@@ -44,7 +43,7 @@ impl Controller {
                 && let Some(ui) = c.ui.upgrade()
             {
                 let d = ui.global::<ServiceData>();
-                d.set_descending(d.get_sort_key() == key && !d.get_descending());
+                d.set_descending(next_descending(d.get_sort_key(), d.get_descending(), key));
                 d.set_sort_key(key);
                 c.show_services();
             }
@@ -109,7 +108,7 @@ impl Controller {
             }
         });
         // 恢复到服务页时，组件的 init 可能早于回调绑定。
-        if ui.get_page() == SERVICES_PAGE {
+        if ui.get_page() == Page::Services {
             self.services_work(None, true);
         }
     }
@@ -118,14 +117,14 @@ impl Controller {
     pub fn queue_service_action(&self, spec: &str) {
         *self.services.hook.borrow_mut() = Some(spec.to_owned());
         if let Some(ui) = self.ui.upgrade() {
-            ui.set_page(SERVICES_PAGE);
+            ui.set_page(Page::Services);
         }
     }
 
     /// 每次完整采样后调用：服务页可见时按采样间隔刷新状态，不可见时什么也不做。
     pub(super) fn services_tick(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if ui.get_page() != SERVICES_PAGE
+        if ui.get_page() != Page::Services
             || ui.global::<ServiceData>().get_busy()
             || self.services.loading.get()
         {
@@ -176,16 +175,15 @@ impl Controller {
 
     /// 后台执行（可选的）操作并重新枚举；`reload` 时先清空配置缓存。
     fn services_work(&self, action: Option<(String, String, Action, bool)>, reload: bool) {
-        let seq = self.services.issued.get() + 1;
-        self.services.issued.set(seq);
+        let seq = self.services.seq.issue();
         self.services.loading.set(true);
         if reload && let Some(ui) = self.ui.upgrade() {
             ui.global::<ServiceData>().set_has_source(false);
         }
         let list = self.services.list.clone();
-        let work = std::thread::Builder::new()
-            .name("services".into())
-            .spawn(move || {
+        let work = spawn_then(
+            "services",
+            move || {
                 let note = action.as_ref().map(|(name, display, action, elevate)| {
                     let result = tml_core::services::control(name, *action, *elevate);
                     let text = match &result {
@@ -211,15 +209,10 @@ impl Controller {
                     }
                     list.list()
                 };
-                let elapsed = started.elapsed();
-                let _ = slint::invoke_from_event_loop(move || {
-                    crate::CONTROLLER.with(|cell| {
-                        if let Some(c) = cell.borrow().clone() {
-                            c.services_done(seq, note, result, elapsed);
-                        }
-                    });
-                });
-            });
+                (note, result, started.elapsed())
+            },
+            move |c, (note, result, elapsed)| c.services_done(seq, note, result, elapsed),
+        );
         if let Err(e) = work {
             self.services.loading.set(false);
             if let Some(ui) = self.ui.upgrade() {
@@ -240,7 +233,7 @@ impl Controller {
     ) {
         let Some(ui) = self.ui.upgrade() else { return };
         let data = ui.global::<ServiceData>();
-        if seq == self.services.issued.get() {
+        if self.services.seq.is_latest(seq) {
             self.services.loading.set(false);
         }
         if let Some((note, log)) = &note {
@@ -248,10 +241,9 @@ impl Controller {
             data.set_note(note.as_str().into());
             self.log.borrow_mut().line(log.as_str());
         }
-        if seq < self.services.applied.get() {
+        if !self.services.seq.accept(seq) {
             return;
         }
-        self.services.applied.set(seq);
         data.set_has_source(result.as_ref().is_ok_and(|entries| !entries.is_empty()));
         match result {
             Ok(entries) => {
@@ -292,21 +284,7 @@ impl Controller {
         let selected = self
             .selected_service()
             .and_then(|old| entries.iter().position(|e| e.name == old.name));
-        let rows = &self.services.rows;
-        let old = rows.row_count();
-        for (i, e) in entries.iter().enumerate() {
-            let row = service_row(e);
-            if i < old {
-                if rows.row_data(i).as_ref() != Some(&row) {
-                    rows.set_row_data(i, row);
-                }
-            } else {
-                rows.push(row);
-            }
-        }
-        for i in (entries.len()..old).rev() {
-            rows.remove(i);
-        }
+        sync_rows(&self.services.rows, entries.iter().map(service_row));
         *self.services.entries.borrow_mut() = entries;
         data.set_selected(selected.map_or(-1, |i| i as i32));
     }
@@ -322,11 +300,11 @@ impl Controller {
         data.set_selected(-1);
         self.services.goto_pid.set(pid);
         self.show_services();
-        if ui.get_page() == SERVICES_PAGE {
+        if ui.get_page() == Page::Services {
             // 已在服务页：不会重新进入，主动重新枚举。
             self.services_work(None, true);
         } else {
-            ui.set_page(SERVICES_PAGE);
+            ui.set_page(Page::Services);
         }
     }
 
@@ -370,7 +348,7 @@ impl Controller {
         let Some(service) = self.selected_service().filter(|s| s.pid > 0) else { return };
         let Some(ui) = self.ui.upgrade() else { return };
         if self.reveal_pid(service.pid) {
-            ui.set_page(0);
+            ui.set_page(Page::Processes);
             ui.invoke_show_selected();
             self.log.borrow_mut().line(format!(
                 "服务页 跳转到进程 服务={} PID={} 行={}",
@@ -462,7 +440,7 @@ fn start_type_log(name: &str, target: StartType, result: &Result<(), ServiceErro
     let target = target.key().unwrap_or("?");
     match result {
         Ok(()) => trf("服务启动类型 服务={0} 目标={1} 结果=成功", &[&name, &target]),
-        Err(e) => format!("服务启动类型 服务={name} 目标={target} 结果=失败 错误码={} 原因={e:?}", e.exit_code()),
+        Err(e) => format!("服务启动类型 服务={name} 目标={target} 结果=失败 错误码={} 原因={e:?}", e.exit_code()), // i18n: 忽略（只进日志或截图自检）
     }
 }
 

@@ -18,7 +18,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HWND};
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, HANDLE, HWND};
 use windows::core::HRESULT;
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel,
@@ -31,6 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::control::open;
 use crate::error::SystemError;
+use crate::win::OwnedHandle;
 
 /// 完整性级别 RID（`SECURITY_MANDATORY_*_RID`）。
 pub const INTEGRITY_MEDIUM: u32 = 0x2000;
@@ -104,8 +105,7 @@ impl WindowError {
     pub fn code(&self) -> i32 {
         match self {
             Self::Gone | Self::NeedsElevation | Self::NotApplied => 0,
-            Self::System(SystemError::Win32(code)) => *code,
-            Self::System(SystemError::Other { code, .. }) => *code,
+            Self::System(e) => e.code(),
         }
     }
 }
@@ -179,16 +179,17 @@ fn integrity_of_handle(process: HANDLE) -> Integrity {
     if let Err(e) = unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } {
         return denied_or_unknown(&e);
     }
+    let token = OwnedHandle::from_raw(token);
     let rid = (|| {
         let mut len = 0u32;
         // 第一次调用只取所需长度，必然以 ERROR_INSUFFICIENT_BUFFER 失败。
-        let _ = unsafe { GetTokenInformation(token, TokenIntegrityLevel, None, 0, &mut len) };
+        let _ = unsafe { GetTokenInformation(token.raw(), TokenIntegrityLevel, None, 0, &mut len) };
         if len == 0 {
             return None;
         }
         // u64 对齐，满足 TOKEN_MANDATORY_LABEL 的指针对齐要求。
         let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        unsafe { GetTokenInformation(token, TokenIntegrityLevel, Some(buf.as_mut_ptr().cast()), len, &mut len) }.ok()?;
+        unsafe { GetTokenInformation(token.raw(), TokenIntegrityLevel, Some(buf.as_mut_ptr().cast()), len, &mut len) }.ok()?;
         // SAFETY: 缓冲区刚被系统按 TOKEN_MANDATORY_LABEL 填充，其中的 SID 指针指向同一缓冲区内。
         let label = unsafe { &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL) };
         let sid = label.Label.Sid;
@@ -198,7 +199,6 @@ fn integrity_of_handle(process: HANDLE) -> Integrity {
         }
         Some(unsafe { *GetSidSubAuthority(sid, u32::from(count) - 1) })
     })();
-    let _ = unsafe { CloseHandle(token) };
     rid.map_or(Integrity::Unknown, Integrity::Level)
 }
 
