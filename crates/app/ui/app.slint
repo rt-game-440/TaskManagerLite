@@ -914,6 +914,23 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
+
+                                // GitHub 发布页面入口（设置页）：悬停说明会在浏览器中打开。
+                                if root.page == Page.settings: VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: @tr("发布页面");
+                                        height: root.toolbar-control-height;
+                                        clicked => {
+                                            SettingsData.open-releases();
+                                        }
+                                        Tooltip {
+                                            TipBox {
+                                                text: @tr("在浏览器中打开 GitHub Releases 页面");
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 

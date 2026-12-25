@@ -288,9 +288,9 @@ msgstr "Enable"
 msgid "在搜索框中按下。"
 msgstr "Press while in the search box."
 
-#: ui/settings-page.slint:400
-msgid "在浏览器中打开 GitHub Releases 页面，查看各版本的更新说明并下载安装包。"
-msgstr "Open the GitHub Releases page in your browser to read release notes and download installers."
+#: ui/app.slint
+msgid "在浏览器中打开 GitHub Releases 页面"
+msgstr "Open the GitHub Releases page in your browser"
 
 #: ui/process-page.slint:563
 msgid "在线搜索进程名"
@@ -511,10 +511,6 @@ msgstr "Restore default columns"
 #: ui/services-page.slint:132
 msgid "手动"
 msgstr "Manual"
-
-#: ui/settings-page.slint:403
-msgid "打开 Releases 页面"
-msgstr "Open Releases page"
 
 #: ui/settings-page.slint:455
 msgid "打开“运行新任务”对话框，也可点侧边栏的“运行新任务”。"
