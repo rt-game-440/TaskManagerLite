@@ -1,6 +1,7 @@
-import { Button, Palette, ScrollView, Switch } from "std-widgets.slint";
+import { Button, Palette, ProgressIndicator, ScrollView, Switch } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { SegmentedControl, ShieldIcon } from "controls.slint";
+import { UpdatePhase } from "types.slint";
 
 // 设置页的数据与回调，由 Rust 维护（见 controller/settings_page.rs）。
 // 置顶与刷新间隔不在这里：它们与状态栏、迷你窗口共用 AppWindow 的属性。
@@ -43,13 +44,17 @@ export global SettingsData {
     in property <string> settings-path;
     callback open-settings-folder();
 
-    // 检查更新（#99 一期）：当前版本、是否正在查询、结果说明（失败时为红色）。
+    // 应用内更新（#99、#100）：当前版本、所处阶段、说明（失败时为红色）、下载进度 0–1。
     in property <string> app-version;
-    in property <bool> update-busy;
+    in property <UpdatePhase> update-phase;
     in property <string> update-note;
     in property <bool> update-error;
+    in property <float> update-progress;
     // 发现新版本时标题栏的“发布页面”打开该版本的发布页，否则打开 Releases 列表。
     callback check-update();
+    callback download-update();
+    callback cancel-update();
+    callback install-update();
     callback open-releases();
 
     // 每次进入设置页时调用：重新读取以注册表为准的开机启动与接管状态。
@@ -65,6 +70,8 @@ component SettingRow inherits Rectangle {
     // 需要管理员权限：标题旁显示盾牌。
     in property <bool> shield;
     in property <bool> last;
+    // 0–1 时在说明下方显示进度条；负数不显示。
+    in property <float> progress: -1;
 
     HorizontalLayout {
         padding-left: 16px;
@@ -109,6 +116,13 @@ component SettingRow inherits Rectangle {
                 font-size: 12px;
                 color: root.note-error ? Theme.danger : Theme.network;
                 wrap: word-wrap;
+            }
+
+            if root.progress >= 0: VerticalLayout {
+                padding-top: 4px;
+                ProgressIndicator {
+                    progress: root.progress;
+                }
             }
         }
 
@@ -384,14 +398,27 @@ export component SettingsPage inherits Rectangle {
                 SettingRow {
                     title: @tr("检查更新");
                     description: @tr("当前版本 {}。查询 GitHub 上的最新正式版，只在点击时联网，不会自动下载或安装。", SettingsData.app-version);
-                    note: SettingsData.update-busy ? @tr("正在检查…") : SettingsData.update-note;
-                    note-error: SettingsData.update-error && !SettingsData.update-busy;
+                    note: SettingsData.update-note;
+                    note-error: SettingsData.update-error;
+                    progress: SettingsData.update-phase == UpdatePhase.downloading ? SettingsData.update-progress : -1;
                     last: true;
                     Button {
-                        text: @tr("检查更新");
-                        enabled: !SettingsData.update-busy;
+                        text: SettingsData.update-phase == UpdatePhase.available ? @tr("下载并安装")
+                            : SettingsData.update-phase == UpdatePhase.downloading ? @tr("取消")
+                            : SettingsData.update-phase == UpdatePhase.ready || SettingsData.update-phase == UpdatePhase.installing ? @tr("退出并安装")
+                            : @tr("检查更新");
+                        primary: SettingsData.update-phase == UpdatePhase.available || SettingsData.update-phase == UpdatePhase.ready;
+                        enabled: SettingsData.update-phase != UpdatePhase.checking && SettingsData.update-phase != UpdatePhase.installing;
                         clicked => {
-                            SettingsData.check-update();
+                            if SettingsData.update-phase == UpdatePhase.available {
+                                SettingsData.download-update();
+                            } else if SettingsData.update-phase == UpdatePhase.downloading {
+                                SettingsData.cancel-update();
+                            } else if SettingsData.update-phase == UpdatePhase.ready {
+                                SettingsData.install-update();
+                            } else {
+                                SettingsData.check-update();
+                            }
                         }
                     }
                 }

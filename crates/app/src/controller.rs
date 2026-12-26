@@ -16,6 +16,7 @@ use tml_core::{
     build_group_view, build_view, end_process,
 };
 
+mod app_update;
 mod background;
 mod columns;
 mod connections_page;
@@ -54,6 +55,7 @@ use crate::{
     AppWindow, Columns, ConfirmKind, CpuData, DetailChoice, DetailHeader, Page, ProcRow, Resource,
     ResourceKind, StatusKind, placement,
 };
+pub use app_update::clean_leftovers_later;
 use cpu::CpuState;
 use resources::{Edit, Instance, ResourceSet};
 
@@ -78,8 +80,8 @@ pub struct Controller {
     suspend: suspend::SuspendState,
     dump: dump::DumpState,
     details: process_details::DetailsState,
-    /// 检查更新（#99）：是否在查询、最近一次发现的新版本发布页。
-    update: settings_page::UpdateState,
+    /// 应用内更新（#99、#100）：当前阶段、可安装的新版本与已下载的安装包。
+    update: app_update::UpdateState,
     ui: slint::Weak<AppWindow>,
     rows: Rc<VecModel<ProcRow>>,
     resources: Rc<VecModel<Resource>>,
@@ -854,6 +856,7 @@ impl Controller {
 
     /// 语言切换后重算带 Rust 文案的部分：托盘提示与进程列表。
     fn refresh_after_language(&self) {
+        self.refresh_update_note();
         {
             let mut s = self.state.borrow_mut();
             s.resources.invalidate_texts();
@@ -1537,6 +1540,7 @@ impl Controller {
             ConfirmKind::ExitSuspended => self.confirm_exit_suspended(),
             ConfirmKind::Dump => self.confirm_dump(),
             ConfirmKind::DumpDone => self.confirm_dump_done(),
+            ConfirmKind::InstallUpdate => self.confirm_install(),
         }
     }
 
@@ -1603,7 +1607,7 @@ mod tests {
     use std::collections::HashSet;
 
     #[cfg(feature = "renderer-software")]
-    mod whitebox;
+    pub(super) mod whitebox;
 
     fn p(pid: u32, parent: u32, name: &str) -> Process {
         Process {

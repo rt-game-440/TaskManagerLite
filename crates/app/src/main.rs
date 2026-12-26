@@ -157,6 +157,8 @@ fn main() -> Result<ExitCode, slint::PlatformError> {
     let entered = tml_core::ms_since_process_start();
     let mut log = logging::Log::open();
     log.line(format!("启动 渲染器={RENDERER} 提权={}", tml_core::is_elevated()));
+    #[cfg(feature = "update-test")]
+    log.line(format!("更新测试 程序版本={}", env!("CARGO_PKG_VERSION")));
     log.line(format!("进入 main {entered:.1} ms"));
 
     // 设置在创建窗口前读取（一个很小的文件）；开发模式不读写用户设置，保证截图与测量可复现。
@@ -302,6 +304,15 @@ fn main() -> Result<ExitCode, slint::PlatformError> {
     // `--check-update`：自动化验收检查更新（#99）。查询一次，结果写日志后退出；配合 TML_UPDATE_URL 指向本地模拟服务。
     if std::env::args().any(|a| a == "--check-update") {
         controller.check_update(true);
+    }
+
+    // `--update-test <download|cancel|install>`：应用内更新的端到端测试（#100），只存在于测试构建。
+    #[cfg(feature = "update-test")]
+    if let Some(mode) = std::env::args().skip_while(|a| a != "--update-test").nth(1) {
+        controller.queue_update_test(&mode);
+    }
+    if !dev_mode {
+        controller::clean_leftovers_later();
     }
 
     // `--export-csv <process|performance>=<路径>`：自动化验收 CSV 导出（不弹对话框，写完即退出，读写设置与正常启动相同）。

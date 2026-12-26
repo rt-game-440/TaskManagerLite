@@ -516,8 +516,29 @@ const STEPS: &[Step] = &[
             delta_y: 380.0,
         });
     }),
+    // 应用内更新（#100）的下载、可安装与确认三个状态（不联网）。
+    ("61d-设置页更新-下载中-深色-760x600", |ui| {
+        let d = ui.global::<SettingsData>();
+        d.set_update_phase(crate::UpdatePhase::Downloading);
+        d.set_update_progress(0.4);
+        d.set_update_note(crate::i18n::trf("正在下载：{0} / {1} MB", &[&"2.4", &"6.0"]).into());
+    }),
+    ("61e-设置页更新-可安装-浅色-760x600", |ui| {
+        ui.invoke_set_dark(false);
+        let d = ui.global::<SettingsData>();
+        d.set_update_phase(crate::UpdatePhase::Ready);
+        d.set_update_note(crate::i18n::trf("新版本 {0} 已下载并通过校验。", &[&"0.6.0"]).into());
+    }),
+    ("61f-退出并安装确认-深色-760x600", |ui| {
+        ui.invoke_set_dark(true);
+        ui.set_confirm_name("0.6.0".into());
+        ui.set_confirm_descendants(1);
+        ui.set_confirm_kind(crate::ConfirmKind::InstallUpdate);
+    }),
     // 再点一次设置按钮回到进入之前的页面（性能页）。
     ("62-设置页返回-深色", |ui| {
+        ui.set_confirm_kind(crate::ConfirmKind::None);
+        ui.global::<SettingsData>().set_update_phase(crate::UpdatePhase::Idle);
         let need = ui.get_toolbar_min_width();
         let room = 760.5 - ui.get_sidebar_width();
         assert!(

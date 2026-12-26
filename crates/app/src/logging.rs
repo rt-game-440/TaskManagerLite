@@ -50,7 +50,7 @@ impl Log {
         result: &Result<tml_core::update::UpdateStatus, tml_core::update::UpdateError>,
         elapsed: std::time::Duration,
     ) {
-        use tml_core::update::{RELEASES_PAGE, UpdateError, UpdateStatus};
+        use tml_core::update::{RELEASES_PAGE, UpdateStatus};
         let summary = match result {
             Ok(UpdateStatus::UpToDate { latest }) => format!("最新 最新版={latest}"),
             Ok(UpdateStatus::Available(r)) => {
@@ -58,19 +58,7 @@ impl Log {
                 format!("有新版本 最新版={} 发布页={page}", r.version)
             }
             Err(e) => {
-                let reason = match e {
-                    UpdateError::BadCurrentVersion(_) => "当前版本无效",
-                    UpdateError::Timeout => "超时",
-                    UpdateError::Unreachable(_) => "连接失败",
-                    UpdateError::Secure(_) => "安全连接失败",
-                    UpdateError::Network(_) => "网络错误",
-                    UpdateError::NoRelease => "无正式发布",
-                    UpdateError::RateLimited => "请求过于频繁",
-                    UpdateError::Http(_) => "HTTP",
-                    UpdateError::BadResponse => "响应无效",
-                    UpdateError::BadTag(_) => "标签无效",
-                };
-                format!("失败 原因={reason} 错误码={:?}", e.code())
+                format!("失败 原因={} 错误码={:?}", network_reason(e), e.code())
             }
         };
         self.line(format!("检查更新 结果={summary} 耗时={} ms", elapsed.as_millis()));
@@ -96,6 +84,49 @@ impl Log {
             ShellError::ShellExecute(code) => self.line(format!("{action}失败 错误码={code}")),
         }
     }
+}
+
+fn network_reason(e: &tml_core::update::UpdateError) -> &'static str {
+    use tml_core::update::UpdateError;
+    match e {
+        UpdateError::BadCurrentVersion(_) => "当前版本无效",
+        UpdateError::Timeout => "超时",
+        UpdateError::Unreachable(_) => "连接失败",
+        UpdateError::Secure(_) => "安全连接失败",
+        UpdateError::Network(_) => "网络错误",
+        UpdateError::NoRelease => "无正式发布",
+        UpdateError::RateLimited => "请求过于频繁",
+        UpdateError::Http(_) => "HTTP",
+        UpdateError::BadResponse => "响应无效",
+        UpdateError::BadTag(_) => "标签无效",
+    }
+}
+
+/// 下载更新失败的摘要，只含类别与错误码。
+pub fn download_failure(e: &tml_core::update::DownloadError) -> String {
+    use tml_core::update::DownloadError;
+    let reason = match e {
+        DownloadError::Cancelled => "已取消",
+        DownloadError::Network(e) => network_reason(e),
+        DownloadError::Unavailable => "缺少更新文件",
+        DownloadError::BadSignature => "签名无效",
+        DownloadError::ManifestMismatch => "清单不符",
+        DownloadError::Corrupt => "安装包损坏",
+        DownloadError::Disk(_) => "磁盘",
+        DownloadError::Verification(_) => "系统校验失败",
+    };
+    format!("失败 原因={reason} 错误码={:?}", e.code())
+}
+
+/// 未开始安装的摘要，只含类别与错误码。
+pub fn install_failure(e: &tml_core::update::InstallError) -> String {
+    use tml_core::update::InstallError;
+    let reason = match e {
+        InstallError::Launch(_) => "启动失败",
+        InstallError::Cancelled => "已取消",
+        InstallError::SetupExited(_) => "安装包提前结束",
+    };
+    format!("原因={reason} 错误码={:?}", e.code())
 }
 
 /// 只保留最近的若干个日志文件。文件名即时间戳，按名称排序即按时间排序。

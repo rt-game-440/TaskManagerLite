@@ -251,6 +251,7 @@ impl Controller {
     /// 真正退出前的统一入口（关闭按钮、托盘“退出”、迷你窗口退出）：返回 `true` 表示可以立即退出；
     /// 返回 `false` 表示已弹出（或已在显示）“仍保持挂起”的提示，等用户选择“仍然退出”或“取消”。
     pub(super) fn try_exit(&self) -> bool {
+        self.forget_pending_install();
         let Some(ui) = self.ui.upgrade() else { return true };
         let enabled = self.store.is_some() || self.suspend.force_exit_prompt.get();
         let showing = ui.get_confirm_kind() == ConfirmKind::ExitSuspended;
@@ -286,7 +287,9 @@ impl Controller {
     /// 确认框点“仍然退出”：不恢复被挂起的进程，直接退出。
     pub(super) fn confirm_exit_suspended(&self) {
         self.log.borrow_mut().line("退出前提示 选择=仍然退出");
-        self.quit_now();
+        if !self.resume_pending_install() {
+            self.quit_now();
+        }
     }
 
     /// 测试钩子 `--menu-action exit-prompt`：开发模式下也走退出前提示，然后模拟一次“退出”。

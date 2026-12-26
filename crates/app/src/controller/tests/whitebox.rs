@@ -9,7 +9,7 @@ use std::sync::mpsc::Receiver;
 mod gpu_memory;
 mod startup;
 
-fn fixture() -> (AppWindow, Rc<Controller>, Receiver<Command>) {
+pub(in crate::controller) fn fixture() -> (AppWindow, Rc<Controller>, Receiver<Command>) {
     let ui = crate::toolbar_fit::headless_window();
     let (sampler, commands) = SamplerHandle::test_channel();
     let mut settings = Settings::default();

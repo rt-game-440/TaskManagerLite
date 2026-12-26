@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# 应用内更新的端到端测试：只信任编译时传入的测试公钥，允许改写下载地址。发布构建不得启用。
+update-test = []
+
 [dependencies]
 serde_json = "1"
 windows = { version = "0.62", features = [

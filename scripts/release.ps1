@@ -1,16 +1,21 @@
-# 本地发布：测试 → release 构建 → 安装包与 SHA256 → 创建 v<版本> 标签和 GitHub Release。
+# 本地发布：测试 → release 构建 → 安装包、SHA256 与已签名的更新清单 → 创建 v<版本> 标签和 GitHub Release。
 # 发布前先更新 Cargo.toml 的工作区版本，提交并推送到 main。需要 PowerShell 7、gh（已登录）和 Inno Setup 6。
-# 用法：pwsh scripts/release.ps1 [-DryRun] [-Tag v0.5.0-rc.1]
+# 更新清单用日常私钥签名（ADR 0011，用 scripts/new-update-key.ps1 生成），开始时会询问私钥口令。
+# 用法：pwsh scripts/release.ps1 -UpdateKey <私钥.pem> [-Tag v0.5.0-rc.1]
+#       pwsh scripts/release.ps1 -DryRun [-UpdateKey <私钥.pem>]
 #Requires -Version 7
 param(
     # 只测试和打包，不打标签、不发布，也不检查分支状态。
     [switch]$DryRun,
     # 默认 v<Cargo 版本>；预发布版传带后缀的标签，版本号部分须与 Cargo 一致。
-    [string]$Tag
+    [string]$Tag,
+    # 更新签名私钥；默认取环境变量 TML_UPDATE_KEY。试跑时可以不给，此时不签名。
+    [string]$UpdateKey = $env:TML_UPDATE_KEY
 )
 
 $ErrorActionPreference = 'Stop'
 Set-Location (Resolve-Path "$PSScriptRoot/..")
+. "$PSScriptRoot/lib/update-sign.ps1"
 
 function Invoke-Checked([string]$What, [scriptblock]$Command) {
     & $Command
@@ -40,9 +45,22 @@ if (-not $DryRun) {
     if ($remote.state -eq 'active') { throw '远程 Release 工作流仍启用，会重复发布：gh workflow disable release.yml' }
 }
 
+$signer = $null
+if ($UpdateKey) {
+    $signer = Read-UpdateKey $UpdateKey (Read-Host '更新私钥口令' -AsSecureString)
+    $trusted = @(Get-TrustedUpdateKeys $PWD)
+    if ($trusted.Count -ne 2 -or $trusted[0] -eq $trusted[1]) { throw '源码里需要两把不同的更新公钥：先用 scripts/new-update-key.ps1 生成日常与备用密钥' }
+    if ((Get-UpdatePublicKey $signer) -notin $trusted) { throw '源码里没有这把私钥对应的公钥' }
+} elseif (-not $DryRun) {
+    throw '缺少更新私钥：用 -UpdateKey 或环境变量 TML_UPDATE_KEY 指定'
+}
+
 Invoke-Checked '翻译检查' { python -X utf8 scripts/i18n.py check }
 Invoke-Checked '测试' { cargo test --locked -p tml-core -p tml-app }
 Invoke-Checked 'release 构建' { cargo build --locked -p tml-app --release }
+# 测试构建信任测试公钥、允许改写下载地址，绝不能发布。
+$bytes = [IO.File]::ReadAllBytes((Resolve-Path 'target/release/TaskManagerLite.exe'))
+if ([Text.Encoding]::Latin1.GetString($bytes).Contains('TML_UPDATE_BASE')) { throw 'release 产物启用了 update-test 特性' }
 & "$PSScriptRoot/build-installer.ps1" -Version $version
 
 # 文件名与 scripts/winget-manifest.ps1 里的 InstallerUrl 一致。
@@ -50,14 +68,18 @@ $asset = "target/installer/TaskManagerLite-$version-setup.exe"
 $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
 Set-Content "$asset.sha256" "$hash  $(Split-Path $asset -Leaf)" -Encoding utf8NoBOM
 
+$manifest = @()
+if ($signer) { $manifest = @(New-UpdateManifest $asset $version $signer $trusted (Split-Path $asset)) }
+
 if ($DryRun) {
     "试跑完成，未发布：$asset"
     "SHA256 $hash"
+    "更新清单：$(if ($manifest) { '已签名并回验' } else { '未签名（没有指定私钥）' })"
     return
 }
 
 $flags = @('--generate-notes', '--target', $head)
 if ($version.Contains('-')) { $flags += '--prerelease' }
 # 标签由 gh 随 Release 一起在远程创建：这一步失败时不会留下孤立的标签，可直接重跑。
-Invoke-Checked '发布' { gh release create $Tag $asset "$asset.sha256" --title "TaskManagerLite $Tag" @flags }
+Invoke-Checked '发布' { gh release create $Tag $asset "$asset.sha256" @manifest --title "TaskManagerLite $Tag" @flags }
 Invoke-Checked '同步标签' { git fetch --quiet --tags origin }

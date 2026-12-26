@@ -87,6 +87,8 @@ Name: "{autodesktop}\{#DisplayName}"; Filename: "{app}\{#ExeName}"; Tasks: deskt
 [Run]
 ; 安装程序是提权的，启动应用时退回原用户令牌，免得界面进程意外以管理员身份运行。
 Filename: "{app}\{#ExeName}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; 应用内更新（ADR 0011）以 /SILENT 运行，上一条不生效；装完由这一条以原用户身份重新打开。
+Filename: "{app}\{#ExeName}"; Flags: nowait runasoriginaluser; Check: IsAppUpdate
 
 [Code]
 const
@@ -95,6 +97,72 @@ const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   ApprovedKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
   TestKeyPrefix = 'software\taskmanagerlite-test\';
+  GENERIC_READ = $80000000;
+  FILE_SHARE_READ = 1;
+  OPEN_EXISTING = 3;
+  INVALID_HANDLE = $FFFFFFFF;
+  EVENT_MODIFY_STATE = 2;
+  { 等待旧实例退出：120 次 × 100 毫秒，与 crates/core/src/instance.rs 的 RELAUNCH_TIMEOUT 一致。 }
+  ExitPolls = 120;
+
+function CreateFileW(Name: String; Access, Share: Cardinal; Security: Integer; Disposition, Flags: Cardinal; Template: Integer): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
+function OpenEventW(Access: Cardinal; Inherit: BOOL; Name: String): THandle;
+  external 'OpenEventW@kernel32.dll stdcall';
+function SetEvent(Handle: THandle): BOOL;
+  external 'SetEvent@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+{ 由应用内更新启动时，参数 /TMLREADY 给出“安装包已就绪”事件的名称（crates/core/src/update/install.rs）。 }
+function ReadyEventName: String;
+begin
+  Result := ExpandConstant('{param:TMLREADY|}');
+end;
+
+function IsAppUpdate: Boolean;
+begin
+  Result := ReadyEventName <> '';
+end;
+
+{ 应用内更新的衔接（ADR 0011）。运行到这里时已取得所需权限。先锁住安装包自身再通知旧实例退出，
+  两边的保护因此首尾相接：句柄不关闭，随安装进程结束释放，期间其他进程不能改写、删除或重命名安装包。
+  锁不住，或旧实例已经不在（事件打不开，安装包在此之前可能没有保护），都中止安装。 }
+function InitializeSetup: Boolean;
+var
+  Handle: THandle;
+  I: Integer;
+begin
+  Result := True;
+  if not IsAppUpdate then
+    exit;
+  Result := False;
+  if CreateFileW(ExpandConstant('{srcexe}'), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0) = INVALID_HANDLE then
+  begin
+    Log('应用内更新：无法锁定安装包，中止');
+    exit;
+  end;
+  Handle := OpenEventW(EVENT_MODIFY_STATE, False, ReadyEventName);
+  if Handle = 0 then
+  begin
+    Log('应用内更新：旧实例已不在，中止');
+    exit;
+  end;
+  Result := SetEvent(Handle);
+  CloseHandle(Handle);
+  if not Result then
+  begin
+    Log('应用内更新：无法通知旧实例，中止');
+    exit;
+  end;
+  { 等旧实例保存设置并退出；超时后由随后的 AppMutex 检查提示用户关闭。 }
+  for I := 1 to ExitPolls do
+  begin
+    if not CheckForMutexes('{#MutexName}') then
+      break;
+    Sleep(100);
+  end;
+end;
 
 function AppExe: String;
 begin

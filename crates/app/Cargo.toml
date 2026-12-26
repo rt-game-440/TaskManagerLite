@@ -12,6 +12,8 @@ path = "src/main.rs"
 default = ["renderer-software"]
 renderer-femtovg = ["slint/renderer-femtovg"]
 renderer-software = ["slint/renderer-software"]
+# 应用内更新的端到端测试，见 tml-core 的同名特性。发布构建不得启用。
+update-test = ["tml-core/update-test"]
 
 [dependencies]
 tml-core = { path = "../core" }

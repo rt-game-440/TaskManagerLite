@@ -15,7 +15,7 @@ use tml_core::ConnectionKind;
 use tml_core::connections::{ConnectionError, TcpState};
 use tml_core::services::{Action, ServiceError, ServiceState, StartType, StartTypeBlock};
 use tml_core::startup::{SourceError, StartupError, StartupSource};
-use tml_core::update::{UpdateError, UpdateStatus};
+use tml_core::update::{DownloadError, InstallError, UpdateError, UpdateStatus};
 use tml_core::{
     AutostartError, DumpError, DumpKind, DebuggerValue, ElevationError, IfeoError, MediaType, PriorityClass, ProcessControlError, RunError,
     ShellError, SystemError, UnsafeReason, WindowError, WindowOp,
@@ -290,9 +290,99 @@ pub fn run_error(e: &RunError) -> String {
     }
 }
 
+/// 更新提示保留原始状态，切换语言时重新翻译，不重新联网或启动安装。
+#[derive(Default)]
+pub enum UpdateNote {
+    #[default]
+    Empty,
+    Checking,
+    Checked(UpdateStatus, Option<UpdateFallback>),
+    CheckFailed(UpdateError),
+    Preparing,
+    Progress(u64, u64),
+    Cancelling,
+    DownloadFailed(DownloadError),
+    Ready(tml_core::update::Version),
+    Starting { needs_admin: bool },
+    InstallFailed(InstallError),
+    OpenFailed(ShellError),
+}
+
+pub enum UpdateFallback {
+    Portable,
+    NoKeys,
+    ScopeError(SystemError),
+}
+
+impl UpdateNote {
+    pub fn render(&self) -> String {
+        match self {
+            Self::Empty => String::new(),
+            Self::Checking => tr("正在检查…").into(),
+            Self::Checked(status, fallback) => {
+                let summary = match status {
+                    UpdateStatus::Available(r) => tml_core::update::notes_summary(&r.notes, 4, 240),
+                    UpdateStatus::UpToDate { .. } => String::new(),
+                };
+                let mut note = update_status(status, &summary);
+                if let Some(reason) = fallback {
+                    note.push('\n');
+                    match reason {
+                        UpdateFallback::Portable => note.push_str(tr("本程序不是用安装包安装的，请从“发布页面”下载新版本。")),
+                        UpdateFallback::NoKeys => note.push_str(tr("当前版本不支持在应用内安装，请从“发布页面”下载新版本。")),
+                        UpdateFallback::ScopeError(e) => note.push_str(&trf("无法确认安装方式（错误码 {0}），请从“发布页面”下载。", &[&e.code()])),
+                    }
+                }
+                note
+            }
+            Self::CheckFailed(e) => update_error(e),
+            Self::Preparing => tr("正在准备下载…").into(),
+            Self::Progress(received, total) if received < total => {
+                let mb = |bytes: u64| format!("{:.1}", bytes as f64 / f64::from(1 << 20));
+                trf("正在下载：{0} / {1} MB", &[&mb(*received), &mb(*total)])
+            }
+            Self::Progress(..) => tr("正在校验…").into(),
+            Self::Cancelling => tr("正在取消…").into(),
+            Self::DownloadFailed(e) => download_error(e),
+            Self::Ready(version) => trf("新版本 {0} 已下载并通过校验。", &[version]),
+            Self::Starting { needs_admin: true } => tr("正在等待管理员授权…").into(),
+            Self::Starting { needs_admin: false } => tr("正在启动安装程序…").into(),
+            Self::InstallFailed(e) => install_error(e),
+            Self::OpenFailed(e) => shell_error(e),
+        }
+    }
+}
+
+/// 下载或校验新版本失败的原因（#100）。
+pub fn download_error(e: &DownloadError) -> String {
+    match e {
+        DownloadError::Cancelled => tr("已取消下载。").into(),
+        DownloadError::Network(e) => trf("下载失败：{0}", &[&network_reason(e)]),
+        DownloadError::Unavailable => tr("这个版本不支持在应用内安装，请从“发布页面”下载。").into(),
+        DownloadError::BadSignature => tr("未通过发布签名校验，已停止更新。文件可能不是官方发布的，请勿手动安装。").into(),
+        DownloadError::ManifestMismatch => tr("更新信息与新版本不符，已停止更新。请稍后重试，或从“发布页面”查看。").into(),
+        DownloadError::Corrupt => tr("安装包不完整或已被改动，已删除。请重试。").into(),
+        DownloadError::Disk(e) => trf("无法保存安装包：{0}", &[&e]),
+        DownloadError::Verification(e) => trf("系统无法完成校验（错误码 {0}），请稍后重试。", &[&e.code()]),
+    }
+}
+
+/// 没能开始安装的原因（#100）；本程序继续运行。
+pub fn install_error(e: &InstallError) -> String {
+    match e {
+        InstallError::Cancelled => tr("已取消安装，当前版本继续运行。").into(),
+        InstallError::Launch(e) => trf("无法启动安装程序：{0}", &[&e]),
+        InstallError::SetupExited(code) => trf("安装程序提前结束（退出码 {0}），没有开始安装。", &[&code]),
+    }
+}
+
 /// 检查更新失败的原因（#99），显示为“检查失败：…”。
 pub fn update_error(e: &UpdateError) -> String {
-    let reason: String = match e {
+    trf("检查失败：{0}", &[&network_reason(e)])
+}
+
+fn network_reason(e: &UpdateError) -> String {
+    match e {
         UpdateError::BadCurrentVersion(v) => trf("当前程序的版本号无法识别（{0}）", &[&v]),
         UpdateError::Timeout => tr("连接超时，请检查网络后重试").into(),
         UpdateError::Unreachable(code) => trf("无法连接到 GitHub，请检查网络或代理设置（错误码 {0}）", &[&code]),
@@ -303,8 +393,7 @@ pub fn update_error(e: &UpdateError) -> String {
         UpdateError::Http(status) => trf("服务器返回了错误（HTTP {0}）", &[&status]),
         UpdateError::BadResponse => tr("服务器返回的内容无法识别").into(),
         UpdateError::BadTag(tag) => trf("最新发布的标签不是有效的版本号（{0}）", &[&tag]),
-    };
-    trf("检查失败：{0}", &[&reason])
+    }
 }
 
 /// 检查更新的结果（#99）。`summary` 为发布说明摘要（可为空）。

@@ -61,11 +61,11 @@ fn event_name() -> PCWSTR {
 /// 互斥量：Everyone 仅 SYNCHRONIZE(0x100000)；标签 Medium + NO_WRITE_UP。
 const MUTEX_SDDL: PCWSTR = w!("D:(A;;0x100000;;;WD)S:(ML;;NW;;;ME)");
 /// 事件：Everyone 仅 SYNCHRONIZE|EVENT_MODIFY_STATE(0x100002)；标签同上。
-const EVENT_SDDL: PCWSTR = w!("D:(A;;0x100002;;;WD)S:(ML;;NW;;;ME)");
+pub(crate) const EVENT_SDDL: PCWSTR = w!("D:(A;;0x100002;;;WD)S:(ML;;NW;;;ME)");
 /// 打开互斥量请求的权限：只要 SYNCHRONIZE。
 const MUTEX_ACCESS: u32 = 0x0010_0000;
 /// 主实例创建事件请求的权限：等待 + 触发。
-const EVENT_OWNER_ACCESS: u32 = 0x0010_0000 | 0x2;
+pub(crate) const EVENT_OWNER_ACCESS: u32 = 0x0010_0000 | 0x2;
 
 /// 命令行参数：`--wait-for <pid>`，提权重启时由旧实例传给新实例。
 pub const WAIT_FOR_ARG: &str = "--wait-for";
@@ -178,7 +178,7 @@ fn notify_existing() {
 }
 
 /// 用 `sddl` 构造安全属性并调用 `f`。描述符转换失败时传 `None`（默认安全属性）。
-fn with_security_attributes<T>(sddl: PCWSTR, f: impl FnOnce(Option<*const SECURITY_ATTRIBUTES>) -> T) -> T {
+pub(crate) fn with_security_attributes<T>(sddl: PCWSTR, f: impl FnOnce(Option<*const SECURITY_ATTRIBUTES>) -> T) -> T {
     let mut sd = PSECURITY_DESCRIPTOR::default();
     if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &mut sd, None) }.is_err() {
         return f(None);

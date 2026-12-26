@@ -1,6 +1,6 @@
 import { Button, ComboBox, LineEdit, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { ConfirmKind, GraphHover, Page, ProcRow, Resource, ResourceKind, ResourceTint, StatusKind } from "types.slint";
+import { ConfirmKind, GraphHover, Page, ProcRow, Resource, ResourceKind, ResourceTint, StatusKind, UpdatePhase } from "types.slint";
 import { TableLayout, Tables } from "table.slint";
 import { ProcessPage, Columns, ProcessMenu } from "process-page.slint";
 import { PerformancePage } from "performance-page.slint";
@@ -24,7 +24,7 @@ export { AffinityData, CpuBox }
 import { GpuMemoryData, GpuMemoryDialog, GpuMemoryRow } from "gpu-memory.slint";
 export { GpuMemoryData, GpuMemoryRow }
 
-export { Page, StatusKind, ConfirmKind }
+export { Page, StatusKind, ConfirmKind, UpdatePhase }
 export { TableLayout, Tables, GraphHover, MemoryView, ProcRow, Resource, ResourceKind, ResourceTint, StatItem, Columns, ProcessMenu, MiniWindow, OpacityChoice, SettingsData, ProcessDetailsWindow, ModuleRow, ThreadRow }
 export { CoreGraph, CpuData, GridLayout } from "cpu-detail.slint";
 
@@ -101,14 +101,18 @@ component ConfirmDialog inherits Rectangle {
             padding: 24px;
             spacing: 12px;
             Text {
-                text: root.kind == ConfirmKind.dump-done ? @tr("转储已创建") : root.kind == ConfirmKind.dump ? @tr("创建完整转储？") : root.kind == ConfirmKind.exit-suspended ? @tr("仍然退出？") : root.kind == ConfirmKind.suspend ? (root.includes-critical ? @tr("挂起关键进程？") : @tr("挂起多个进程？")) : root.kind == ConfirmKind.eco ? (root.eco-on ? @tr("开启效率模式？") : @tr("关闭效率模式？")) : root.kind == ConfirmKind.realtime ? @tr("设为“实时”优先级？") : root.kind == ConfirmKind.export ? @tr("导出包含敏感信息的列？") : root.kind == ConfirmKind.tree ? @tr("结束进程树？") : @tr("结束关键进程？");
+                text: root.kind == ConfirmKind.install-update ? @tr("退出并安装新版本？") : root.kind == ConfirmKind.dump-done ? @tr("转储已创建") : root.kind == ConfirmKind.dump ? @tr("创建完整转储？") : root.kind == ConfirmKind.exit-suspended ? @tr("仍然退出？") : root.kind == ConfirmKind.suspend ? (root.includes-critical ? @tr("挂起关键进程？") : @tr("挂起多个进程？")) : root.kind == ConfirmKind.eco ? (root.eco-on ? @tr("开启效率模式？") : @tr("关闭效率模式？")) : root.kind == ConfirmKind.realtime ? @tr("设为“实时”优先级？") : root.kind == ConfirmKind.export ? @tr("导出包含敏感信息的列？") : root.kind == ConfirmKind.tree ? @tr("结束进程树？") : @tr("结束关键进程？");
                 font-size: 18px;
                 font-weight: 600;
                 color: Palette.foreground;
             }
 
             Text {
-                text: root.kind == ConfirmKind.dump-done
+                text: root.kind == ConfirmKind.install-update
+                    ? (root.descendants == 1
+                        ? @tr("本程序将退出并安装 {0}，完成后自动重新打开。Windows 会请求管理员授权，取消则不会安装，本程序继续运行。", root.name)
+                        : @tr("本程序将退出并安装 {0}，完成后自动重新打开。", root.name))
+                    : root.kind == ConfirmKind.dump-done
                     ? @tr("已保存为 {0}。", root.name)
                     : root.kind == ConfirmKind.dump
                     ? (root.descendants >= 0
@@ -161,7 +165,7 @@ component ConfirmDialog inherits Rectangle {
                 }
 
                 Button {
-                    text: root.kind == ConfirmKind.dump-done ? @tr("打开所在文件夹") : root.kind == ConfirmKind.dump ? @tr("创建") : root.kind == ConfirmKind.exit-suspended ? @tr("仍然退出") : root.kind == ConfirmKind.suspend ? @tr("挂起") : root.kind == ConfirmKind.export ? @tr("继续导出") : root.kind == ConfirmKind.realtime ? @tr("设为实时") : root.kind == ConfirmKind.eco ? (root.eco-on ? @tr("开启") : @tr("关闭")) : @tr("结束");
+                    text: root.kind == ConfirmKind.install-update ? @tr("退出并安装") : root.kind == ConfirmKind.dump-done ? @tr("打开所在文件夹") : root.kind == ConfirmKind.dump ? @tr("创建") : root.kind == ConfirmKind.exit-suspended ? @tr("仍然退出") : root.kind == ConfirmKind.suspend ? @tr("挂起") : root.kind == ConfirmKind.export ? @tr("继续导出") : root.kind == ConfirmKind.realtime ? @tr("设为实时") : root.kind == ConfirmKind.eco ? (root.eco-on ? @tr("开启") : @tr("关闭")) : @tr("结束");
                     primary: true;
                     clicked => {
                         root.accepted();

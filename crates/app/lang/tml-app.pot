@@ -4,7 +4,7 @@ msgstr ""
 "Language: en\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: ui/settings-page.slint:323
+#: ui/settings-page.slint:337
 msgid "0.5 秒"
 msgstr ""
 
@@ -12,7 +12,7 @@ msgstr ""
 msgid "1 小时"
 msgstr ""
 
-#: ui/settings-page.slint:323
+#: ui/settings-page.slint:337
 msgid "1 秒"
 msgstr ""
 
@@ -20,7 +20,7 @@ msgstr ""
 msgid "10 分钟"
 msgstr ""
 
-#: ui/settings-page.slint:323
+#: ui/settings-page.slint:337
 msgid "2 秒"
 msgstr ""
 
@@ -32,11 +32,11 @@ msgstr ""
 msgid "60 秒"
 msgstr ""
 
-#: ui/process-page.slint:17
+#: ui/process-page.slint:13
 msgid "CPU"
 msgstr ""
 
-#: ui/app.slint:993
+#: ui/app.slint:1049
 msgid "CPU {0}"
 msgstr ""
 
@@ -44,15 +44,15 @@ msgstr ""
 msgid "CPU {}"
 msgstr ""
 
-#: ui/process-details-window.slint:154
+#: ui/process-details-window.slint:162
 msgid "CPU 时间"
 msgstr ""
 
-#: ui/settings-page.slint:350
+#: ui/settings-page.slint:364
 msgid "ETW 会话未能启动，暂用系统 I/O 计数"
 msgstr ""
 
-#: ui/process-page.slint:16
+#: ui/process-page.slint:12
 msgid "PID"
 msgstr ""
 
@@ -60,7 +60,7 @@ msgstr ""
 msgid "{0} · 任务管理器 Lite"
 msgstr ""
 
-#: ui/app.slint:1022
+#: ui/app.slint:281
 msgid "{0} 已经退出"
 msgstr ""
 
@@ -72,31 +72,35 @@ msgstr ""
 msgid "{} (PID {}) 允许运行在以下逻辑处理器上。"
 msgstr ""
 
-#: ui/process-details-window.slint:156
+#: ui/process-details-window.slint:164
 msgid "上下文切换"
+msgstr ""
+
+#: ui/settings-page.slint:406
+msgid "下载并安装"
 msgstr ""
 
 #: ui/mini-window.slint:81
 msgid "不透明度"
 msgstr ""
 
-#: ui/gpu-memory.slint:186
+#: ui/gpu-memory.slint:174
 msgid "专用"
 msgstr ""
 
-#: ui/gpu-memory.slint:156 ui/gpu-memory.slint:186 ui/performance-page.slint:439
+#: ui/gpu-memory.slint:146 ui/gpu-memory.slint:174 ui/performance-page.slint:439
 msgid "专用显存"
 msgstr ""
 
-#: ui/settings-page.slint:267
+#: ui/settings-page.slint:281
 msgid "主题"
 msgstr ""
 
-#: ui/settings-page.slint:471 ui/settings-page.slint:479
+#: ui/settings-page.slint:487 ui/settings-page.slint:495
 msgid "仅进程页。"
 msgstr ""
 
-#: ui/settings-page.slint:463
+#: ui/settings-page.slint:479
 msgid "仅进程页，复制为制表符分隔的文字；搜索框里按下则复制所选文字。"
 msgstr ""
 
@@ -104,7 +108,7 @@ msgstr ""
 msgid "仍然退出"
 msgstr ""
 
-#: ui/app.slint:108
+#: ui/app.slint:104
 msgid "仍然退出？"
 msgstr ""
 
@@ -112,7 +116,7 @@ msgstr ""
 msgid "以管理员权限创建此任务"
 msgstr ""
 
-#: ui/process-details-window.slint:96 ui/settings-page.slint:215
+#: ui/process-details-window.slint:102 ui/settings-page.slint:229
 msgid "以管理员身份重启"
 msgstr ""
 
@@ -120,15 +124,15 @@ msgstr ""
 msgid "任务管理器 Lite"
 msgstr ""
 
-#: ui/process-details-window.slint:152
+#: ui/process-details-window.slint:160
 msgid "优先级"
 msgstr ""
 
-#: ui/process-page.slint:446
+#: ui/process-page.slint:251
 msgid "低"
 msgstr ""
 
-#: ui/process-page.slint:436
+#: ui/process-page.slint:241
 msgid "低于正常"
 msgstr ""
 
@@ -140,11 +144,11 @@ msgstr ""
 msgid "例如 notepad、explorer、https://…"
 msgstr ""
 
-#: ui/settings-page.slint:431
+#: ui/settings-page.slint:447
 msgid "依次为进程、性能、启动项、服务、连接、设置。"
 msgstr ""
 
-#: ui/services-page.slint:193
+#: ui/services-page.slint:160
 msgid "停止"
 msgstr ""
 
@@ -156,43 +160,43 @@ msgstr ""
 msgid "全选"
 msgstr ""
 
-#: ui/process-details-window.slint:191
+#: ui/process-details-window.slint:200
 msgid "公司"
 msgstr ""
 
-#: ui/gpu-memory.slint:187
+#: ui/gpu-memory.slint:175
 msgid "共享"
 msgstr ""
 
-#: ui/gpu-memory.slint:163 ui/gpu-memory.slint:187 ui/performance-page.slint:439
+#: ui/gpu-memory.slint:153 ui/gpu-memory.slint:175 ui/performance-page.slint:439
 msgid "共享显存"
 msgstr ""
 
-#: ui/gpu-memory.slint:234
+#: ui/gpu-memory.slint:212
 msgid "共享资源可能被多个进程重复计入，各进程合计可能与整卡用量不同。"
 msgstr ""
 
-#: ui/process-page.slint:673
+#: ui/process-page.slint:479
 msgid "关键"
 msgstr ""
 
-#: ui/process-page.slint:331
+#: ui/process-page.slint:136
 msgid "关键进程"
 msgstr ""
 
-#: ui/settings-page.slint:305
+#: ui/settings-page.slint:319
 msgid "关键进程为红色，已提权为橙色，系统账户为紫色，承载服务为蓝色。后三种依赖已读到的账户、权限与服务信息：显示对应的“详细信息”列后才有数据。"
 msgstr ""
 
-#: ui/app.slint:168 ui/gpu-memory.slint:148
+#: ui/app.slint:168 ui/gpu-memory.slint:138
 msgid "关闭"
 msgstr ""
 
-#: ui/app.slint:108
+#: ui/app.slint:104
 msgid "关闭效率模式？"
 msgstr ""
 
-#: ui/settings-page.slint:240 ui/settings-page.slint:244
+#: ui/settings-page.slint:254 ui/settings-page.slint:258
 msgid "关闭时最小化到托盘"
 msgstr ""
 
@@ -200,11 +204,11 @@ msgstr ""
 msgid "其中包含关键进程，结束后系统可能崩溃或注销。"
 msgstr ""
 
-#: ui/process-page.slint:18
+#: ui/process-page.slint:14
 msgid "内存"
 msgstr ""
 
-#: ui/app.slint:1000
+#: ui/app.slint:1056
 msgid "内存 {0}"
 msgstr ""
 
@@ -212,11 +216,11 @@ msgstr ""
 msgid "内存组合"
 msgstr ""
 
-#: ui/app.slint:806
+#: ui/app.slint:845
 msgid "分组"
 msgstr ""
 
-#: ui/settings-page.slint:430
+#: ui/settings-page.slint:446
 msgid "切换页面"
 msgstr ""
 
@@ -224,23 +228,23 @@ msgstr ""
 msgid "创建"
 msgstr ""
 
-#: ui/app.slint:108
+#: ui/app.slint:104
 msgid "创建完整转储？"
 msgstr ""
 
-#: ui/settings-page.slint:320
+#: ui/settings-page.slint:334
 msgid "刷新间隔"
 msgstr ""
 
-#: ui/connections-page.slint:45
+#: ui/connections-page.slint:43
 msgid "协议"
 msgstr ""
 
-#: ui/startup-page.slint:43
+#: ui/startup-page.slint:38
 msgid "发布者"
 msgstr ""
 
-#: ui/settings-page.slint:399
+#: ui/app.slint:926
 msgid "发布页面"
 msgstr ""
 
@@ -248,103 +252,103 @@ msgstr ""
 msgid "取消"
 msgstr ""
 
-#: ui/process-details-window.slint:79
+#: ui/process-details-window.slint:85
 msgid "句柄"
 msgstr ""
 
-#: ui/process-details-window.slint:122
+#: ui/process-details-window.slint:129
 msgid "句柄值"
 msgstr ""
 
-#: ui/gpu-memory.slint:188
+#: ui/gpu-memory.slint:176
 msgid "合计"
 msgstr ""
 
-#: ui/process-details-window.slint:121 ui/process-details-window.slint:186 ui/process-page.slint:15
+#: ui/process-details-window.slint:128 ui/process-details-window.slint:195 ui/process-page.slint:11
 msgid "名称"
 msgstr ""
 
-#: ui/settings-page.slint:332 ui/settings-page.slint:335
+#: ui/settings-page.slint:346 ui/settings-page.slint:349
 msgid "后台继续采样"
 msgstr ""
 
-#: ui/services-page.slint:188
+#: ui/services-page.slint:155
 msgid "启动"
 msgstr ""
 
-#: ui/services-page.slint:38 ui/services-page.slint:108
+#: ui/services-page.slint:38 ui/services-page.slint:84
 msgid "启动类型"
 msgstr ""
 
-#: ui/app.slint:330 ui/sidebar.slint:145
+#: ui/app.slint:350 ui/sidebar.slint:145
 msgid "启动项"
 msgstr ""
 
-#: ui/startup-page.slint:89 ui/startup-page.slint:99
+#: ui/startup-page.slint:73
 msgid "启用"
 msgstr ""
 
-#: ui/settings-page.slint:423
+#: ui/settings-page.slint:439
 msgid "在搜索框中按下。"
 msgstr ""
 
-#: ui/app.slint
+#: ui/app.slint:933
 msgid "在浏览器中打开 GitHub Releases 页面"
 msgstr ""
 
-#: ui/process-page.slint:563
+#: ui/process-page.slint:368
 msgid "在线搜索进程名"
 msgstr ""
 
-#: ui/process-details-window.slint:188
+#: ui/process-details-window.slint:197
 msgid "基址"
 msgstr ""
 
-#: ui/process-page.slint:545
+#: ui/process-page.slint:350
 msgid "复制命令行"
 msgstr ""
 
-#: ui/process-page.slint:573 ui/settings-page.slint:462
+#: ui/process-page.slint:378 ui/settings-page.slint:478
 msgid "复制所选行"
 msgstr ""
 
-#: ui/process-page.slint:537
+#: ui/process-page.slint:342
 msgid "复制路径"
 msgstr ""
 
-#: ui/settings-page.slint:254
+#: ui/settings-page.slint:268
 msgid "外观"
 msgstr ""
 
-#: ui/process-details-window.slint:189
+#: ui/process-details-window.slint:198
 msgid "大小"
 msgstr ""
 
-#: ui/settings-page.slint:280
+#: ui/settings-page.slint:294
 msgid "完整窗口始终显示在其他窗口之上。迷你窗口的置顶在它的右键菜单里单独设置。"
 msgstr ""
 
-#: ui/process-page.slint:503
+#: ui/process-page.slint:308
 msgid "完整转储…"
 msgstr ""
 
-#: ui/app.slint:818
+#: ui/app.slint:857
 msgid "定位进程"
 msgstr ""
 
-#: ui/process-page.slint:396
+#: ui/process-page.slint:201
 msgid "实时"
 msgstr ""
 
-#: ui/process-page.slint:580 ui/process-page.slint:922
+#: ui/process-page.slint:385 ui/process-page.slint:635
 msgid "导出为 CSV…"
 msgstr ""
 
-#: ui/app.slint:108
+#: ui/app.slint:104
 msgid "导出包含敏感信息的列？"
 msgstr ""
 
-#: ui/app.slint:346
+#: ui/app.slint:366
 msgid "导出当前快照…"
 msgstr ""
 
@@ -392,7 +396,7 @@ msgstr ""
 msgid "展开侧边栏"
 msgstr ""
 
-#: ui/process-page.slint:553
+#: ui/process-page.slint:358
 msgid "属性"
 msgstr ""
 
@@ -400,71 +404,71 @@ msgstr ""
 msgid "已保存为 {0}。"
 msgstr ""
 
-#: ui/app.slint:1023
+#: ui/app.slint:282
 msgid "已取消以管理员身份重启"
 msgstr ""
 
-#: ui/startup-page.slint:67
+#: ui/startup-page.slint:54
 msgid "已启用"
 msgstr ""
 
-#: ui/app.slint:1026
+#: ui/app.slint:285
 msgid "已复制 {0} 的命令行"
 msgstr ""
 
-#: ui/app.slint:1028
+#: ui/app.slint:287
 msgid "已复制 {0} 的行"
 msgstr ""
 
-#: ui/app.slint:1025
+#: ui/app.slint:284
 msgid "已复制 {0} 的路径"
 msgstr ""
 
-#: ui/app.slint:1027
+#: ui/app.slint:286
 msgid "已导出到 {0}"
 msgstr ""
 
-#: ui/process-page.slint:332
+#: ui/process-page.slint:137
 msgid "已提权"
 msgstr ""
 
-#: ui/settings-page.slint:209
+#: ui/settings-page.slint:223
 msgid "已是管理员"
 msgstr ""
 
-#: ui/app.slint:1007 ui/gpu-memory.slint:241
+#: ui/app.slint:1063 ui/gpu-memory.slint:219
 msgid "已暂停刷新"
 msgstr ""
 
-#: ui/gpu-memory.slint:222
+#: ui/gpu-memory.slint:200
 msgid "已暂停刷新，按 F5 读取显存明细"
 msgstr ""
 
-#: ui/services-page.slint:132 ui/startup-page.slint:67
+#: ui/services-page.slint:102 ui/startup-page.slint:54
 msgid "已禁用"
 msgstr ""
 
-#: ui/app.slint:1020
+#: ui/app.slint:279
 msgid "已结束 {0}"
 msgstr ""
 
-#: ui/app.slint:1030
+#: ui/app.slint:289
 msgid "已设置亲和性：{0}"
 msgstr ""
 
-#: ui/app.slint:1029
+#: ui/app.slint:288
 msgid "已设置优先级：{0}"
 msgstr ""
 
-#: ui/process-page.slint:330 ui/process-page.slint:673
+#: ui/process-page.slint:135 ui/process-page.slint:479
 msgid "已退出"
 msgstr ""
 
-#: ui/settings-page.slint:202
+#: ui/settings-page.slint:216
 msgid "常规"
 msgstr ""
 
-#: ui/app.slint:806
+#: ui/app.slint:845
 msgid "平铺"
 msgstr ""
 
@@ -472,55 +476,55 @@ msgstr ""
 msgid "开启"
 msgstr ""
 
-#: ui/app.slint:108
+#: ui/app.slint:104
 msgid "开启效率模式？"
 msgstr ""
 
-#: ui/settings-page.slint:225 ui/settings-page.slint:231
+#: ui/settings-page.slint:239 ui/settings-page.slint:245
 msgid "开机时启动"
 msgstr ""
 
-#: ui/settings-page.slint:207
+#: ui/settings-page.slint:221
 msgid "当前以普通权限运行。结束系统进程、精确统计进程磁盘读写等操作需要管理员权限。"
 msgstr ""
 
-#: ui/settings-page.slint:206
+#: ui/settings-page.slint:220
 msgid "当前以管理员身份运行。"
 msgstr ""
 
-#: ui/settings-page.slint:349
+#: ui/settings-page.slint:363
 msgid "当前未以管理员身份运行，暂用系统 I/O 计数"
 msgstr ""
 
-#: ui/gpu-memory.slint:223
+#: ui/gpu-memory.slint:201
 msgid "当前没有进程占用此 GPU 的显存"
 msgstr ""
 
-#: ui/settings-page.slint:386
+#: ui/settings-page.slint:400
 msgid "当前版本 {}。查询 GitHub 上的最新正式版，只在点击时联网，不会自动下载或安装。"
 msgstr ""
 
-#: ui/app.slint:328 ui/sidebar.slint:135
+#: ui/app.slint:348 ui/sidebar.slint:135
 msgid "性能"
 msgstr ""
 
-#: ui/process-page.slint:913
+#: ui/process-page.slint:626
 msgid "恢复默认列"
 msgstr ""
 
-#: ui/services-page.slint:132
+#: ui/services-page.slint:102
 msgid "手动"
 msgstr ""
 
-#: ui/settings-page.slint:455
+#: ui/settings-page.slint:471
 msgid "打开“运行新任务”对话框，也可点侧边栏的“运行新任务”。"
 msgstr ""
 
-#: ui/app.slint:168 ui/settings-page.slint:500
+#: ui/app.slint:168 ui/settings-page.slint:516
 msgid "打开所在文件夹"
 msgstr ""
 
-#: ui/process-page.slint:529
+#: ui/process-page.slint:334
 msgid "打开文件位置"
 msgstr ""
 
@@ -528,7 +532,7 @@ msgstr ""
 msgid "找不到设置文件"
 msgstr ""
 
-#: ui/process-page.slint:334
+#: ui/process-page.slint:139
 msgid "承载服务"
 msgstr ""
 
@@ -536,75 +540,75 @@ msgstr ""
 msgid "挂起"
 msgstr ""
 
-#: ui/app.slint:1032
+#: ui/app.slint:291
 msgid "挂起 / 恢复：{0}"
 msgstr ""
 
-#: ui/app.slint:108
+#: ui/app.slint:104
 msgid "挂起关键进程？"
 msgstr ""
 
-#: ui/app.slint:108
+#: ui/app.slint:104
 msgid "挂起多个进程？"
 msgstr ""
 
-#: ui/settings-page.slint:367
+#: ui/settings-page.slint:381
 msgid "按 Ctrl+Shift+Esc 或从任务栏菜单打开任务管理器时，改为启动本程序。修改需要管理员授权。"
 msgstr ""
 
-#: ui/settings-page.slint:304 ui/settings-page.slint:308
+#: ui/settings-page.slint:318 ui/settings-page.slint:322
 msgid "按类型显示行首色条"
 msgstr ""
 
-#: ui/process-details-window.slint:109
+#: ui/process-details-window.slint:115
 msgid "按类型过滤，如 File、Key、Event"
 msgstr ""
 
-#: ui/process-details-window.slint:190
+#: ui/process-details-window.slint:199
 msgid "描述"
 msgstr ""
 
-#: ui/settings-page.slint:414
+#: ui/settings-page.slint:430
 msgid "搜索"
 msgstr ""
 
-#: ui/app.slint:338
+#: ui/app.slint:358
 msgid "搜索名称或 PID（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:679
+#: ui/app.slint:713
 msgid "搜索名称或发布者"
 msgstr ""
 
-#: ui/app.slint:335
+#: ui/app.slint:355
 msgid "搜索名称或发布者（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:339
+#: ui/app.slint:359
 msgid "搜索启动项"
 msgstr ""
 
-#: ui/app.slint:340
+#: ui/app.slint:360
 msgid "搜索服务"
 msgstr ""
 
-#: ui/app.slint:336
+#: ui/app.slint:356
 msgid "搜索服务（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:342
+#: ui/app.slint:362
 msgid "搜索进程"
 msgstr ""
 
-#: ui/app.slint:337
+#: ui/app.slint:357
 msgid "搜索进程、地址或端口（Ctrl+F）"
 msgstr ""
 
-#: ui/app.slint:341
+#: ui/app.slint:361
 msgid "搜索连接"
 msgstr ""
 
-#: ui/app.slint:1024
+#: ui/app.slint:283
 msgid "操作失败：{0}"
 msgstr ""
 
@@ -612,7 +616,7 @@ msgstr ""
 msgid "收起侧边栏"
 msgstr ""
 
-#: ui/app.slint:1031
+#: ui/app.slint:290
 msgid "效率模式：{0}"
 msgstr ""
 
@@ -620,11 +624,11 @@ msgstr ""
 msgid "整体利用率"
 msgstr ""
 
-#: ui/settings-page.slint:293
+#: ui/settings-page.slint:307
 msgid "新出现的进程行显示为绿色，刚退出的进程行显示为红色并保留约 1.5 秒后消失。关闭后列表行为与以前相同。"
 msgstr ""
 
-#: ui/process-page.slint:329
+#: ui/process-page.slint:134
 msgid "新启动"
 msgstr ""
 
@@ -632,27 +636,27 @@ msgstr ""
 msgid "无法自动重试。请稍后重新启动，或先使用默认设置。本次更改和运行历史不会保存。"
 msgstr ""
 
-#: ui/gpu-memory.slint:223
+#: ui/gpu-memory.slint:201
 msgid "无法读取进程显存，按 F5 重试"
 msgstr ""
 
-#: ui/gpu-memory.slint:128 ui/performance-page.slint:342
+#: ui/gpu-memory.slint:118 ui/performance-page.slint:342
 msgid "显存明细"
 msgstr ""
 
-#: ui/services-page.slint:106
+#: ui/services-page.slint:82
 msgid "显示名称"
 msgstr ""
 
-#: ui/settings-page.slint:323
+#: ui/settings-page.slint:337
 msgid "暂停"
 msgstr ""
 
-#: ui/app.slint:1054 ui/gpu-memory.slint:145
+#: ui/app.slint:1094 ui/gpu-memory.slint:135
 msgid "暂停刷新"
 msgstr ""
 
-#: ui/settings-page.slint:321
+#: ui/settings-page.slint:335
 msgid "暂停后数据与曲线都停止更新；状态栏右侧的“暂停刷新”/“继续刷新”可以快速切换。"
 msgstr ""
 
@@ -660,15 +664,15 @@ msgstr ""
 msgid "暂时无法读取设置"
 msgstr ""
 
-#: ui/settings-page.slint:383
+#: ui/settings-page.slint:397
 msgid "更新"
 msgstr ""
 
-#: ui/settings-page.slint:365 ui/settings-page.slint:372
+#: ui/settings-page.slint:379 ui/settings-page.slint:386
 msgid "替换系统任务管理器"
 msgstr ""
 
-#: ui/process-page.slint:495
+#: ui/process-page.slint:300
 msgid "最小转储…"
 msgstr ""
 
@@ -676,15 +680,15 @@ msgstr ""
 msgid "最近使用"
 msgstr ""
 
-#: ui/app.slint:331 ui/sidebar.slint:155
+#: ui/app.slint:351 ui/sidebar.slint:155
 msgid "服务"
 msgstr ""
 
-#: ui/startup-page.slint:66
+#: ui/startup-page.slint:53
 msgid "未知"
 msgstr ""
 
-#: ui/connections-page.slint:46
+#: ui/connections-page.slint:44
 msgid "本地地址"
 msgstr ""
 
@@ -692,31 +696,39 @@ msgstr ""
 msgid "本机共有 {} 个逻辑处理器，超过 64 个；目前只支持进程所在的当前处理器组，下面只列出这一组。"
 msgstr ""
 
+#: ui/app.slint:114
+msgid "本程序将退出并安装 {0}，完成后自动重新打开。"
+msgstr ""
+
+#: ui/app.slint:113
+msgid "本程序将退出并安装 {0}，完成后自动重新打开。Windows 会请求管理员授权，取消则不会安装，本程序继续运行。"
+msgstr ""
+
 #: ui/app.slint:122
 msgid "本程序挂起的 {0} 个进程仍处于挂起状态，退出后它们不会自动恢复；再次打开本程序可以恢复它们。"
 msgstr ""
 
-#: ui/startup-page.slint:45
+#: ui/startup-page.slint:40
 msgid "来源"
 msgstr ""
 
-#: ui/app.slint:806
+#: ui/app.slint:845
 msgid "树形"
 msgstr ""
 
-#: ui/settings-page.slint:385 ui/settings-page.slint:390
+#: ui/settings-page.slint:399 ui/settings-page.slint:409
 msgid "检查更新"
 msgstr ""
 
-#: ui/process-details-window.slint:79
+#: ui/process-details-window.slint:85
 msgid "模块"
 msgstr ""
 
-#: ui/settings-page.slint:348
+#: ui/settings-page.slint:362
 msgid "正在使用 ETW 统计"
 msgstr ""
 
-#: ui/app.slint:1034
+#: ui/app.slint:293
 msgid "正在创建 {0} 的转储…"
 msgstr ""
 
@@ -724,19 +736,15 @@ msgstr ""
 msgid "正在启动…"
 msgstr ""
 
-#: ui/services-page.slint:86
+#: ui/services-page.slint:61
 msgid "正在按进程 {0} 过滤"
 msgstr ""
 
-#: ui/startup-page.slint:84
+#: ui/startup-page.slint:70
 msgid "正在更新…"
 msgstr ""
 
-#: ui/settings-page.slint:387
-msgid "正在检查…"
-msgstr ""
-
-#: ui/settings-page.slint:368
+#: ui/settings-page.slint:382
 msgid "正在等待管理员授权…"
 msgstr ""
 
@@ -744,35 +752,35 @@ msgstr ""
 msgid "正在自动重试。临时使用默认设置时，不保存更改和运行历史。"
 msgstr ""
 
-#: ui/gpu-memory.slint:222
+#: ui/gpu-memory.slint:200
 msgid "正在读取显存明细…"
 msgstr ""
 
-#: ui/process-page.slint:426
+#: ui/process-page.slint:231
 msgid "正常"
 msgstr ""
 
-#: ui/startup-page.slint:49
+#: ui/startup-page.slint:66
 msgid "没有匹配的启动项"
 msgstr ""
 
-#: ui/services-page.slint:113
+#: ui/services-page.slint:145
 msgid "没有匹配的服务"
 msgstr ""
 
-#: ui/process-page.slint:1106
+#: ui/process-page.slint:785
 msgid "没有匹配的进程"
 msgstr ""
 
-#: ui/connections-page.slint:52
+#: ui/connections-page.slint:89
 msgid "没有匹配的连接"
 msgstr ""
 
-#: ui/app.slint:1021
+#: ui/app.slint:280
 msgid "没有权限结束 {0}，可以以管理员身份重启后再试"
 msgstr ""
 
-#: ui/settings-page.slint:270
+#: ui/settings-page.slint:284
 msgid "浅色"
 msgstr ""
 
@@ -780,35 +788,35 @@ msgstr ""
 msgid "浏览…"
 msgstr ""
 
-#: ui/settings-page.slint:270
+#: ui/settings-page.slint:284
 msgid "深色"
 msgstr ""
 
-#: ui/settings-page.slint:422
+#: ui/settings-page.slint:438
 msgid "清空搜索并回到列表"
 msgstr ""
 
-#: ui/services-page.slint:93
+#: ui/services-page.slint:68
 msgid "清除过滤"
 msgstr ""
 
-#: ui/settings-page.slint:241
+#: ui/settings-page.slint:255
 msgid "点关闭按钮时隐藏到通知区域；单击托盘图标恢复，右键托盘图标退出。"
 msgstr ""
 
-#: ui/connections-page.slint:48 ui/process-details-window.slint:153 ui/services-page.slint:107
+#: ui/connections-page.slint:46 ui/process-details-window.slint:161 ui/services-page.slint:83
 msgid "状态"
 msgstr ""
 
-#: ui/settings-page.slint:346
+#: ui/settings-page.slint:360
 msgid "用 Windows 事件追踪（ETW）统计进程的实际磁盘读写，并为“网络”列和网络曲线的“全机收发最高”提示提供数据。需要管理员权限。未启用或权限不足时，磁盘使用系统 I/O 计数（含网络与设备 I/O），“网络”列显示“—”，网络曲线不显示峰值进程。"
 msgstr ""
 
-#: ui/settings-page.slint:227
+#: ui/settings-page.slint:241
 msgid "登录 Windows 后在托盘中启动，不打开窗口。"
 msgstr ""
 
-#: ui/settings-page.slint:228
+#: ui/settings-page.slint:242
 msgid "登录 Windows 后最小化启动。"
 msgstr ""
 
@@ -816,71 +824,71 @@ msgstr ""
 msgid "确定"
 msgstr ""
 
-#: ui/process-page.slint:19
+#: ui/process-page.slint:15
 msgid "磁盘"
 msgstr ""
 
-#: ui/process-page.slint:19
+#: ui/process-page.slint:15
 msgid "磁盘 ≈"
 msgstr ""
 
-#: ui/startup-page.slint:89 ui/startup-page.slint:99
+#: ui/startup-page.slint:73
 msgid "禁用"
 msgstr ""
 
-#: ui/settings-page.slint:478
+#: ui/settings-page.slint:494
 msgid "移动选择"
 msgstr ""
 
-#: ui/settings-page.slint:333
+#: ui/settings-page.slint:347
 msgid "窗口最小化或隐藏到托盘时继续采集 CPU、内存等系统指标，曲线不断档；进程列表仍暂停刷新。"
 msgstr ""
 
-#: ui/mini-window.slint:75 ui/settings-page.slint:279 ui/settings-page.slint:283
+#: ui/mini-window.slint:75 ui/settings-page.slint:293 ui/settings-page.slint:297
 msgid "窗口置顶"
 msgstr ""
 
-#: ui/app.slint:1033
+#: ui/app.slint:292
 msgid "窗口：{0}"
 msgstr ""
 
-#: ui/settings-page.slint:438
+#: ui/settings-page.slint:454
 msgid "立即刷新当前页"
 msgstr ""
 
-#: ui/settings-page.slint:259
+#: ui/settings-page.slint:273
 msgid "简体中文"
 msgstr ""
 
-#: ui/settings-page.slint:204
+#: ui/settings-page.slint:218
 msgid "管理员权限"
 msgstr ""
 
-#: ui/process-details-window.slint:120
+#: ui/process-details-window.slint:127
 msgid "类型"
 msgstr ""
 
-#: ui/settings-page.slint:344 ui/settings-page.slint:353
+#: ui/settings-page.slint:358 ui/settings-page.slint:367
 msgid "精确统计进程磁盘读写"
 msgstr ""
 
-#: ui/process-page.slint:333
+#: ui/process-page.slint:138
 msgid "系统账户"
 msgstr ""
 
-#: ui/settings-page.slint:363
+#: ui/settings-page.slint:377
 msgid "系统集成"
 msgstr ""
 
-#: ui/process-details-window.slint:79
+#: ui/process-details-window.slint:85
 msgid "线程"
 msgstr ""
 
-#: ui/process-details-window.slint:151
+#: ui/process-details-window.slint:159
 msgid "线程 ID"
 msgstr ""
 
-#: ui/services-page.slint:109
+#: ui/services-page.slint:85
 msgid "组"
 msgstr ""
 
@@ -888,27 +896,27 @@ msgstr ""
 msgid "结束"
 msgstr ""
 
-#: ui/app.slint:108
+#: ui/app.slint:104
 msgid "结束关键进程？"
 msgstr ""
 
-#: ui/app.slint:818 ui/process-page.slint:375
+#: ui/app.slint:857 ui/process-page.slint:180
 msgid "结束进程"
 msgstr ""
 
-#: ui/process-page.slint:383
+#: ui/process-page.slint:188
 msgid "结束进程树"
 msgstr ""
 
-#: ui/app.slint:108
+#: ui/app.slint:104
 msgid "结束进程树？"
 msgstr ""
 
-#: ui/settings-page.slint:470
+#: ui/settings-page.slint:486
 msgid "结束选中的进程"
 msgstr ""
 
-#: ui/app.slint:1054 ui/gpu-memory.slint:145
+#: ui/app.slint:1094 ui/gpu-memory.slint:135
 msgid "继续刷新"
 msgstr ""
 
@@ -916,11 +924,11 @@ msgstr ""
 msgid "继续导出"
 msgstr ""
 
-#: ui/services-page.slint:132
+#: ui/services-page.slint:102
 msgid "自动"
 msgstr ""
 
-#: ui/services-page.slint:132
+#: ui/services-page.slint:102
 msgid "自动（延迟启动）"
 msgstr ""
 
@@ -928,7 +936,7 @@ msgstr ""
 msgid "至少要选择一个逻辑处理器。"
 msgstr ""
 
-#: ui/app.slint:108
+#: ui/app.slint:104
 msgid "设为“实时”优先级？"
 msgstr ""
 
@@ -936,7 +944,7 @@ msgstr ""
 msgid "设为实时"
 msgstr ""
 
-#: ui/app.slint:329 ui/sidebar.slint:192
+#: ui/app.slint:349 ui/sidebar.slint:192
 msgid "设置"
 msgstr ""
 
@@ -944,15 +952,15 @@ msgstr ""
 msgid "设置亲和性"
 msgstr ""
 
-#: ui/process-page.slint:457
+#: ui/process-page.slint:262
 msgid "设置亲和性…"
 msgstr ""
 
-#: ui/process-page.slint:393
+#: ui/process-page.slint:198
 msgid "设置优先级"
 msgstr ""
 
-#: ui/settings-page.slint:492
+#: ui/settings-page.slint:508
 msgid "设置保存在 {0}"
 msgstr ""
 
@@ -964,51 +972,51 @@ msgstr ""
 msgid "设置文件正被其他程序占用"
 msgstr ""
 
-#: ui/process-details-window.slint:123
+#: ui/process-details-window.slint:130
 msgid "访问掩码"
 msgstr ""
 
-#: ui/process-page.slint:512
+#: ui/process-page.slint:317
 msgid "详细信息…"
 msgstr ""
 
-#: ui/settings-page.slint:256
+#: ui/settings-page.slint:270
 msgid "语言"
 msgstr ""
 
-#: ui/gpu-memory.slint:74
+#: ui/gpu-memory.slint:75
 msgid "读数异常。Windows 报告的进程用量明显高于整卡用量，已保留原始读数。"
 msgstr ""
 
-#: ui/process-details-window.slint:155
+#: ui/process-details-window.slint:163
 msgid "起始地址"
 msgstr ""
 
-#: ui/settings-page.slint:259 ui/settings-page.slint:270
+#: ui/settings-page.slint:273 ui/settings-page.slint:284
 msgid "跟随系统"
 msgstr ""
 
-#: ui/settings-page.slint:257
+#: ui/settings-page.slint:271
 msgid "跟随系统时按 Windows 的显示语言选择，中文系统用简体中文，其他用 English。"
 msgstr ""
 
-#: ui/settings-page.slint:268
+#: ui/settings-page.slint:282
 msgid "跟随系统时随 Windows 的深浅色设置自动切换。"
 msgstr ""
 
-#: ui/process-details-window.slint:187
+#: ui/process-details-window.slint:196
 msgid "路径"
 msgstr ""
 
-#: ui/app.slint:108
+#: ui/app.slint:104
 msgid "转储已创建"
 msgstr ""
 
-#: ui/process-page.slint:519
+#: ui/process-page.slint:324
 msgid "转到服务"
 msgstr ""
 
-#: ui/connections-page.slint:70 ui/connections-page.slint:109 ui/services-page.slint:143
+#: ui/connections-page.slint:62 ui/connections-page.slint:97 ui/services-page.slint:113
 msgid "转到进程"
 msgstr ""
 
@@ -1016,7 +1024,7 @@ msgstr ""
 msgid "输入程序、文件夹、文档或网址，系统会为你打开它。"
 msgstr ""
 
-#: ui/run-task.slint:65 ui/settings-page.slint:454 ui/sidebar.slint:180
+#: ui/run-task.slint:65 ui/settings-page.slint:470 ui/sidebar.slint:180
 msgid "运行新任务"
 msgstr ""
 
@@ -1028,31 +1036,31 @@ msgstr ""
 msgid "返回完整模式"
 msgstr ""
 
-#: ui/settings-page.slint:447
+#: ui/settings-page.slint:463
 msgid "进入或退出迷你窗口。"
 msgstr ""
 
-#: ui/app.slint:333 ui/sidebar.slint:125
+#: ui/app.slint:353 ui/sidebar.slint:125
 msgid "进程"
 msgstr ""
 
-#: ui/app.slint:986
+#: ui/app.slint:1042
 msgid "进程 {0}"
 msgstr ""
 
-#: ui/settings-page.slint:415
+#: ui/settings-page.slint:431
 msgid "进程、启动项、服务、连接页：聚焦搜索框。其他页面跳到进程页的搜索框。"
 msgstr ""
 
-#: ui/settings-page.slint:439
+#: ui/settings-page.slint:455
 msgid "进程、性能页立即采样一次；启动项、服务、连接页重新枚举。"
 msgstr ""
 
-#: ui/settings-page.slint:290
+#: ui/settings-page.slint:304
 msgid "进程列表"
 msgstr ""
 
-#: ui/connections-page.slint:43 ui/gpu-memory.slint:184
+#: ui/connections-page.slint:41 ui/gpu-memory.slint:172
 msgid "进程名"
 msgstr ""
 
@@ -1060,19 +1068,19 @@ msgstr ""
 msgid "进程详细信息"
 msgstr ""
 
-#: ui/connections-page.slint:47
+#: ui/connections-page.slint:45
 msgid "远程地址"
 msgstr ""
 
-#: ui/app.slint:332 ui/sidebar.slint:165
+#: ui/app.slint:352 ui/sidebar.slint:165
 msgid "连接"
 msgstr ""
 
-#: ui/settings-page.slint:446
+#: ui/settings-page.slint:462
 msgid "迷你模式"
 msgstr ""
 
-#: ui/app.slint:345
+#: ui/app.slint:365
 msgid "迷你模式（Ctrl+M）"
 msgstr ""
 
@@ -1080,15 +1088,23 @@ msgstr ""
 msgid "退出"
 msgstr ""
 
+#: ui/app.slint:168 ui/settings-page.slint:408
+msgid "退出并安装"
+msgstr ""
+
+#: ui/app.slint:104
+msgid "退出并安装新版本？"
+msgstr ""
+
 #: ui/cpu-detail.slint:87
 msgid "逻辑处理器"
 msgstr ""
 
-#: ui/settings-page.slint:318
+#: ui/settings-page.slint:332
 msgid "采样"
 msgstr ""
 
-#: ui/services-page.slint:198
+#: ui/services-page.slint:165
 msgid "重启"
 msgstr ""
 
@@ -1096,22 +1112,22 @@ msgstr ""
 msgid "错误码 {0}"
 msgstr ""
 
-#: ui/settings-page.slint:412
+#: ui/settings-page.slint:428
 msgid "键盘快捷键"
 msgstr ""
 
-#: ui/process-page.slint:406
+#: ui/process-page.slint:211
 msgid "高"
 msgstr ""
 
-#: ui/process-page.slint:416
+#: ui/process-page.slint:221
 msgid "高于正常"
 msgstr ""
 
-#: ui/settings-page.slint:292 ui/settings-page.slint:295
+#: ui/settings-page.slint:306 ui/settings-page.slint:309
 msgid "高亮新启动和刚退出的进程"
 msgstr ""
 
-#: ui/services-page.slint:213
+#: ui/services-page.slint:177
 msgid "（无描述）"
 msgstr ""
