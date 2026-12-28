@@ -23,6 +23,8 @@ mod texts;
 mod tray;
 #[cfg(all(test, feature = "renderer-software"))]
 mod toolbar_fit;
+#[cfg(all(test, feature = "renderer-software"))]
+mod repaint;
 
 use std::cell::{Cell, RefCell};
 use std::process::ExitCode;

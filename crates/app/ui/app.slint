@@ -564,7 +564,7 @@ export component AppWindow inherits Window {
             : delta < 0 ? (base > 0 ? base - 1 : base + 1)
             : (base + 1 < root.rows.length ? base + 1 : base - 1);
         root.select(root.selected);
-        process-page.ensure-visible(root.selected);
+        process-page.scroll-to-row(root.selected);
     }
 
     // 整窗兜底重绘（见 repaint-flip）：x 偏移 0.01px 肉眼不可见，但每次翻转都会让整窗区域失效。

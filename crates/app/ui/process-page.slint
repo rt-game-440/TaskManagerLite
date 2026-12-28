@@ -580,11 +580,11 @@ export component ProcessPage inherits Rectangle {
 
     public function reveal-row(index: int) {
         list.content-x = 0px;
-        root.ensure-visible(index);
+        root.scroll-to-row(index);
     }
 
     // 键盘移动选中行后，让它保持在可视范围内。
-    public function ensure-visible(index: int) {
+    public function scroll-to-row(index: int) {
         if index * Theme.row-height + list.content-y < 0 {
             list.content-y = -index * Theme.row-height;
         } else if (index + 1) * Theme.row-height + list.content-y > list.visible-height {

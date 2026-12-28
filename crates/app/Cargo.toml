@@ -29,10 +29,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-slint = { version = "1.18", default-features = false, features = ["std", "backend-winit", "compat-1-2", "raw-window-handle-06"] }
+slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "compat-1-2", "raw-window-handle-06"] }
 raw-window-handle = "0.6"
 
 [build-dependencies]
-slint-build = "1.18"
+slint-build = "1.19.1"
 embed-manifest = "1.5"
 winresource = "0.1"

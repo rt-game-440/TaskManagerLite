@@ -392,10 +392,9 @@ mod tests {
 
     #[test]
     fn cloned_images_compare_equal_so_unchanged_rows_are_skipped() {
-        // Image 按像素缓冲的指针比较：克隆后相等；空 Image 彼此不相等，所以不能拿它当占位。
+        // Image 按像素缓冲的指针比较：克隆后相等。
         let a = slint::Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::new(1, 1));
         assert!(a.clone() == a);
-        assert!(slint::Image::default() != slint::Image::default());
     }
 
     #[test]
