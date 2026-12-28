@@ -1,1 +1,2 @@
-# 尚未生成。用 scripts/new-update-key.ps1 生成密钥时自动写入公钥（见 ADR 0011）。
+# primary 公钥（P-256，X‖Y），由 scripts/new-update-key.ps1 写入。
+7017eb530f22ebf3f8eacf9d0f52f32839b3964730b8c302e2e6610baac11e7ad7899cceac66684b758dcd540df212e4c8709475f61f839cbe98b866b9da3a0c

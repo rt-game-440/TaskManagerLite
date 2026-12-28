@@ -3,11 +3,12 @@
 #   - 测试安装包的 AppId、互斥量与真实安装不同；接管登记改写到 HKCU\Software\TaskManagerLite-test\ 下。
 # 覆盖：下载并校验、取消、签名无效、安装包损坏、缺少清单或签名、安装包提前退出、完整更新、旧实例不在时中止。
 # 用法：powershell -File run.ps1 [-Scope User|Machine] [-Phase All|Install|Test|Update|Uninstall]
+#   -Phase Interactive 在登录桌面安装测试旧版，从设置页手动检查、下载、取消、重试并确认安装；自动核对新版并卸载。
 #   Machine 的安装与卸载需要管理员。以普通权限运行 -Phase Update 时会弹出 UAC，由人点“是”；加 -ExpectCancel 则点“否”。
 param(
     [string]$Bundle = $PSScriptRoot,
     [ValidateSet('User', 'Machine')][string]$Scope = 'User',
-    [ValidateSet('All', 'Install', 'Test', 'Update', 'Uninstall')][string]$Phase = 'All',
+    [ValidateSet('All', 'Install', 'Test', 'Update', 'Uninstall', 'Interactive')][string]$Phase = 'All',
     [switch]$ExpectCancel,
     # 只验证功能和重启版本，不运行安装包锁定专项检查。
     [switch]$FunctionalOnly,
@@ -26,6 +27,12 @@ $testKey = "Software\TaskManagerLite-test\$($info.id)"
 $uninstall = "$(if ($Scope -eq 'Machine') { 'HKLM' } else { 'HKCU' }):\Software\Microsoft\Windows\CurrentVersion\Uninstall\{F7DFE2D2-EB9C-41F1-8A19-DEE27FD47DC5}-test_is1"
 $scopeFlag = if ($Scope -eq 'Machine') { '/ALLUSERS' } else { '/CURRENTUSER' }
 $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$interactive = $Phase -eq 'Interactive'
+if ($interactive) {
+    if ($Scope -ne 'User' -or $ExpectCancel) { throw '交互验收仅用于按用户安装，不测试 UAC' }
+    if ((Test-Path $tmp) -or (Test-Path $uninstall) -or (Test-Path "HKCU:\$testKey")) { throw '测试环境已存在，请先核对旧测试现场' }
+    $FunctionalOnly = $true
+}
 New-Item -ItemType Directory -Force $downloads | Out-Null
 
 $script:failed = 0
@@ -64,7 +71,9 @@ function Start-Update($scene, $mode) {
     $beforeTmp, $beforeTemp = $env:TMP, $env:TEMP
     try {
         $env:TMP = $env:TEMP = $downloads
-        @{ Process = (Start-Process $appExe -ArgumentList '--update-test', $mode -PassThru); Logs = $logs }
+        $options = @{ FilePath = $appExe; PassThru = $true }
+        if ($mode -ne 'interactive') { $options.ArgumentList = @('--update-test', $mode) }
+        @{ Process = (Start-Process @options); Logs = $logs }
     } finally {
         $env:TMP = $beforeTmp
         $env:TEMP = $beforeTemp
@@ -154,9 +163,22 @@ function Test-Update {
     '== 完整更新'
     $stop = "$tmp\stop-attack"
     if (-not $FunctionalOnly) { Test-Control $stop }
-    $run = Start-Update 'ok' 'install'
+    if ($interactive) {
+        New-Item -ItemType Directory -Force $env:TML_SETTINGS_DIR | Out-Null
+        $config = Join-Path $env:TML_SETTINGS_DIR 'settings.json'
+        $initial = @{ theme = 'dark'; language = 'zh'; page = 1; resource = 'memory'; interval_index = 2; history_window = '5m'
+            window = @{ x = 100; y = 60; width = 1080; height = 800; maximized = $true } }
+        [IO.File]::WriteAllText($config, ($initial | ConvertTo-Json))
+        '请在设置页检查更新，下载中取消一次，重试后取消安装确认，再点退出并安装。'
+        $run = Start-Update 'ok' 'interactive'
+    } else {
+        $run = Start-Update 'ok' 'install'
+    }
     $old = $run.Process.Id
-    Check (WaitUntil { (Logs $run.Logs) -match '更新 启动安装包' } 30) '下载并校验完成，已启动安装包'
+    $startWait = if ($interactive) { 600 } else { 30 }
+    $started = WaitUntil { (Logs $run.Logs) -match '更新 启动安装包' } $startWait
+    Check $started '下载并校验完成，已启动安装包'
+    if ($interactive -and -not $started) { throw '交互验收超时' }
     if (-not $FunctionalOnly) {
         $ps = New-Attack $downloads $stop
         $running = $ps.BeginInvoke()
@@ -181,6 +203,15 @@ function Test-Update {
         $starts = [regex]::Matches($log, '启动 渲染器=\S+ 提权=(\w+)')
         Check ($starts.Count -eq 2 -and $starts[1].Groups[1].Value -eq "$elevated") "重新打开后的权限与更新前一致（提权=$elevated）"
         Check (-not (Debugger)) '没有重新打开用户已关闭的接管'
+        if ($interactive) {
+            Check ($log -match '(?s)更新 下载结果=[^\r\n]*原因=已取消.*更新 下载结果=成功.*更新 启动安装包') '取消下载后重试成功'
+            Check ([regex]::Matches($log, '更新 启动安装包').Count -eq 1) '只启动一次安装包'
+            Check ([regex]::Matches($log, '设置 Some\(Loaded\)').Count -eq 2) '新旧版本都成功读取测试设置'
+            $savedSettings = Get-Content -LiteralPath $config -Encoding UTF8 -Raw | ConvertFrom-Json
+            foreach ($field in 'theme','language','page','resource','interval_index','history_window') {
+                Check ($savedSettings.$field -eq $initial[$field]) "保留设置 $field"
+            }
+        }
     }
     if (-not $FunctionalOnly) {
         Set-Content $stop ''
@@ -222,12 +253,12 @@ try {
     $env:TML_IFEO_TEST_KEY = "$testKey\Taskmgr.exe"
     $env:TML_AUTOSTART_TEST_KEY = "$testKey-autostart"
     $env:TML_SETTINGS_DIR = "$tmp\settings"
-    if ($Phase -in 'All', 'Test', 'Update') {
+    if ($Phase -in 'All', 'Test', 'Update', 'Interactive') {
         $l = New-Object System.Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0
         $l.Start(); $port = $l.LocalEndpoint.Port; $l.Stop()
         $base = "http://localhost:$port"
-        $server = Start-Job -ArgumentList $port, "$Bundle\www" -ScriptBlock {
-            param($port, $www)
+        $server = Start-Job -ArgumentList $port, "$Bundle\www", $interactive -ScriptBlock {
+            param($port, $www, $slow)
             $h = New-Object System.Net.HttpListener
             $h.Prefixes.Add("http://localhost:$port/"); $h.Start()
             while ($true) {
@@ -238,7 +269,14 @@ try {
                 $f = Join-Path $www ($c.Request.Url.AbsolutePath.TrimStart('/') -replace '/', '\')
                 try {
                     if (Test-Path $f -PathType Leaf) {
-                        $b = [IO.File]::ReadAllBytes($f); $c.Response.ContentLength64 = $b.Length; $c.Response.OutputStream.Write($b, 0, $b.Length)
+                        $b = [IO.File]::ReadAllBytes($f); $c.Response.ContentLength64 = $b.Length
+                        if ($slow -and $f.EndsWith('.exe')) {
+                            # 本机回环下载瞬间完成，交互验收分段发送以便观察进度和取消。
+                            for ($i = 0; $i -lt $b.Length; $i += 65536) {
+                                $c.Response.OutputStream.Write($b, $i, [Math]::Min(65536, $b.Length - $i))
+                                Start-Sleep -Milliseconds 250
+                            }
+                        } else { $c.Response.OutputStream.Write($b, 0, $b.Length) }
                     } else { $c.Response.StatusCode = 404 }
                     $c.Response.Close()
                 } catch { }
@@ -246,13 +284,13 @@ try {
         }
         if (-not (WaitUntil { try { (Invoke-WebRequest "$base/ok/latest.json" -UseBasicParsing).StatusCode -eq 200 } catch { $false } } 15)) { throw '模拟服务没有启动' }
     }
-    if ($Phase -in 'All', 'Install') { '== 安装旧版'; Install-Old }
+    if ($Phase -in 'All', 'Install', 'Interactive') { '== 安装旧版'; Install-Old }
     if ($Phase -in 'All', 'Test') { Test-Failures }
-    if ($Phase -in 'All', 'Update') { Test-Update }
+    if ($Phase -in 'All', 'Update', 'Interactive') { Test-Update }
 } finally {
     try {
         if ($server) { Stop-Job $server; Remove-Job $server -Force }
-        if ($Phase -in 'All', 'Uninstall') { Uninstall-All }
+        if ($Phase -in 'All', 'Uninstall', 'Interactive') { Uninstall-All }
     } finally {
         foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
     }
