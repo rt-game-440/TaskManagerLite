@@ -1,6 +1,6 @@
 //! 本地日志：每次启动一个 `logs/yyyy-MM-dd HH-mm-ss.log`，只记录启动耗时和错误。
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -24,7 +24,8 @@ impl Log {
         let file = dir().and_then(|d| {
             fs::create_dir_all(&d).ok()?;
             prune(&d);
-            File::create(d.join(format!("{}.log", tml_core::local_timestamp()))).ok()
+            // 追加而不是覆盖：更新后重新打开得很快时，两次启动可能落在同一秒，覆盖会丢掉前一次的记录。
+            OpenOptions::new().create(true).append(true).open(d.join(format!("{}.log", tml_core::local_timestamp()))).ok()
         });
         Self { file }
     }
@@ -111,7 +112,7 @@ pub fn download_failure(e: &tml_core::update::DownloadError) -> String {
         DownloadError::Unavailable => "缺少更新文件",
         DownloadError::BadSignature => "签名无效",
         DownloadError::ManifestMismatch => "清单不符",
-        DownloadError::Corrupt => "安装包损坏",
+        DownloadError::Corrupt => "更新文件损坏",
         DownloadError::Disk(_) => "磁盘",
         DownloadError::Verification(_) => "系统校验失败",
     };
@@ -122,9 +123,13 @@ pub fn download_failure(e: &tml_core::update::DownloadError) -> String {
 pub fn install_failure(e: &tml_core::update::InstallError) -> String {
     use tml_core::update::InstallError;
     let reason = match e {
-        InstallError::Launch(_) => "启动失败",
         InstallError::Cancelled => "已取消",
-        InstallError::SetupExited(_) => "安装包提前结束",
+        InstallError::Launch(_) => "启动失败",
+        InstallError::Invalid => "核对未通过",
+        InstallError::Replace(_) => "替换失败",
+        InstallError::Failed(_) => "子进程异常退出",
+        InstallError::Timeout => "超时",
+        InstallError::Restart(_) => "重新打开失败",
     };
     format!("原因={reason} 错误码={:?}", e.code())
 }

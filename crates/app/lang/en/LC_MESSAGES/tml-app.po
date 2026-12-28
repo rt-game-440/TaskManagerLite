@@ -697,12 +697,12 @@ msgid "本机共有 {} 个逻辑处理器，超过 64 个；目前只支持进�
 msgstr "This machine has {} logical processors, more than 64. Only the processor group the process is in is supported for now, and only that group is listed below."
 
 #: ui/app.slint:114
-msgid "本程序将退出并安装 {0}，完成后自动重新打开。"
-msgstr "TaskManagerLite will exit, install {0}, and reopen when done."
+msgid "本程序将更新到 {0} 并自动重新打开。"
+msgstr "TaskManagerLite will update to {0} and reopen automatically."
 
 #: ui/app.slint:113
-msgid "本程序将退出并安装 {0}，完成后自动重新打开。Windows 会请求管理员授权，取消则不会安装，本程序继续运行。"
-msgstr "TaskManagerLite will exit, install {0}, and reopen when done. Windows will ask for administrator approval; if you decline, nothing is installed and the app keeps running."
+msgid "本程序将更新到 {0} 并自动重新打开。Windows 会请求管理员授权，取消则不会更新，本程序继续运行。"
+msgstr "TaskManagerLite will update to {0} and reopen automatically. Windows will ask for administrator permission; if you cancel, nothing is updated and the app keeps running."
 
 #: ui/app.slint:122
 msgid "本程序挂起的 {0} 个进程仍处于挂起状态，退出后它们不会自动恢复；再次打开本程序可以恢复它们。"
@@ -1089,12 +1089,12 @@ msgid "退出"
 msgstr "Exit"
 
 #: ui/app.slint:168 ui/settings-page.slint:408
-msgid "退出并安装"
-msgstr "Exit and install"
+msgid "更新并重启"
+msgstr "Update and restart"
 
 #: ui/app.slint:104
-msgid "退出并安装新版本？"
-msgstr "Exit and install the new version?"
+msgid "更新并重新打开？"
+msgstr "Update and reopen?"
 
 #: ui/cpu-detail.slint:87
 msgid "逻辑处理器"

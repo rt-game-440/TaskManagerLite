@@ -1,17 +1,15 @@
 ﻿# 应用内更新端到端测试（ADR 0011）。先用 scripts/build-update-test.ps1 生成测试包；优先在虚拟机里运行。兼容 Windows PowerShell 5.1。
 #   - 在 localhost 模拟发布接口与下载，不访问真实网络；
 #   - 测试安装包的 AppId、互斥量与真实安装不同；接管登记改写到 HKCU\Software\TaskManagerLite-test\ 下。
-# 覆盖：下载并校验、取消、签名无效、安装包损坏、缺少清单或签名、安装包提前退出、完整更新、旧实例不在时中止。
+# 覆盖：下载并校验、取消、签名无效、文件损坏、缺少清单或签名、替换程序时拒绝坏文件或写入失败、完整更新。
 # 用法：powershell -File run.ps1 [-Scope User|Machine] [-Phase All|Install|Test|Update|Uninstall]
-#   -Phase Interactive 在登录桌面安装测试旧版，从设置页手动检查、下载、取消、重试并确认安装；自动核对新版并卸载。
+#   -Phase Interactive 在登录桌面安装测试旧版，从设置页手动检查、下载、取消、重试并确认更新；自动核对新版并卸载。
 #   Machine 的安装与卸载需要管理员。以普通权限运行 -Phase Update 时会弹出 UAC，由人点“是”；加 -ExpectCancel 则点“否”。
 param(
     [string]$Bundle = $PSScriptRoot,
     [ValidateSet('User', 'Machine')][string]$Scope = 'User',
     [ValidateSet('All', 'Install', 'Test', 'Update', 'Uninstall', 'Interactive')][string]$Phase = 'All',
     [switch]$ExpectCancel,
-    # 只验证功能和重启版本，不运行安装包锁定专项检查。
-    [switch]$FunctionalOnly,
     # 等待人工授权的秒数。
     [int]$Wait = 60
 )
@@ -31,7 +29,6 @@ $interactive = $Phase -eq 'Interactive'
 if ($interactive) {
     if ($Scope -ne 'User' -or $ExpectCancel) { throw '交互验收仅用于按用户安装，不测试 UAC' }
     if ((Test-Path $tmp) -or (Test-Path $uninstall) -or (Test-Path "HKCU:\$testKey")) { throw '测试环境已存在，请先核对旧测试现场' }
-    $FunctionalOnly = $true
 }
 New-Item -ItemType Directory -Force $downloads | Out-Null
 
@@ -94,104 +91,59 @@ function Test-Failures {
     Test-Download '下载并校验' 'ok' 'download' '下载结果=成功'
     Test-Download '取消' 'ok' 'cancel' '原因=已取消'
     Test-Download '签名无效' 'badsig' 'install' '原因=签名无效'
-    Test-Download '安装包损坏' 'corrupt' 'install' '原因=安装包损坏'
+    Test-Download '更新文件损坏' 'corrupt' 'install' '原因=更新文件损坏'
     Test-Download '缺少签名' 'missing' 'install' '原因=缺少更新文件'
     Test-Download '缺少清单' 'missing-manifest' 'install' '原因=缺少更新文件'
-    '== 安装包提前退出'
-    $run = Start-Update 'early' 'install'
-    Check (WaitUntil { (Logs $run.Logs) -match '未开始安装 原因=安装包提前结束 错误码=Some\(7\)' } 20) '程序得知安装包提前退出'
-    Start-Sleep 1
-    $run.Process.Refresh()
-    Check (-not $run.Process.HasExited) '程序继续运行'
-    Stop-Process -Id $run.Process.Id -Force
-    $run.Process.WaitForExit()
-    # 被强制结束的实例来不及清理。
-    Leftovers | Remove-Item -Recurse -Force
-    '== 旧实例不在时'
-    # 事件名没有对应的实例：安装包应中止，不安装。
-    $setup = "$Bundle\www\ok\v$($info.new)\TaskManagerLite-$($info.new)-setup.exe"
-    $p = Start-Process $setup -ArgumentList $scopeFlag, '/SILENT', '/NORESTART', '/TMLREADY=Local\TaskManagerLite.UpdateReady.none' -PassThru
-    $null = $p.Handle
-    Check ($p.WaitForExit(20000) -and $p.ExitCode -ne 0) "安装包中止（退出码 $($p.ExitCode)）"
-    Check ((Installed) -eq $info.old) '没有安装新版'
-}
-
-# 从启动安装包起持续尝试改写、改名安装包及其目录；登记变成新版之前得手就算失守。
-$attack = {
-    param($temp, $uninstall, $new, $stop)
-    $tries = 0; $broken = @()
-    while (-not (Test-Path $stop)) {
-        foreach ($dir in [IO.Directory]::GetDirectories($temp, 'TaskManagerLite-update-*')) {
-            $file = "$dir\TaskManagerLite-$new-setup.exe"
-            $moves = @(
-                { $s = [IO.File]::Open($file, 'Open', 'Write', 'ReadWrite, Delete'); $s.Close(); '改写' },
-                { [IO.File]::Move($file, "$file.x"); [IO.File]::Move("$file.x", $file); '重命名文件' },
-                { [IO.Directory]::Move($dir, "$dir.x"); [IO.Directory]::Move("$dir.x", $dir); '重命名目录' })
-            foreach ($m in $moves) {
-                $tries++
-                $hit = try { & $m } catch { $null }
-                if ($hit -and (Get-ItemProperty $uninstall -ErrorAction SilentlyContinue).DisplayVersion -ne $new) { $broken += $hit }
-            }
-        }
-        Start-Sleep -Milliseconds 10
+    # 按机器安装且未提权时，下面的直接调用写不进 Program Files，分不清是被拒绝还是没有权限。
+    if ($Scope -eq 'Machine' -and -not $elevated) { return }
+    '== 替换程序前的核对'
+    $hash = (Get-FileHash -LiteralPath $appExe).Hash
+    foreach ($scene in 'badsig', 'corrupt', 'missing') {
+        $code = Invoke-Apply "$Bundle\www\$scene\v$($info.new)"
+        Check ($code -ne 0 -and (Get-FileHash -LiteralPath $appExe).Hash -eq $hash) "拒绝 $scene 的更新文件（退出码 $code）"
     }
-    [pscustomobject]@{ Tries = $tries; Broken = ($broken -join '、') }
+    # 占住临时文件名，模拟写不进新版。
+    New-Item -ItemType Directory "$appExe.update-new" | Out-Null
+    $code = Invoke-Apply "$Bundle\www\ok\v$($info.new)"
+    Check ($code -ne 0 -and (Get-FileHash -LiteralPath $appExe).Hash -eq $hash -and (Installed) -eq $info.old) "写入失败时保留旧版（退出码 $code）"
+    Remove-Item -LiteralPath "$appExe.update-new"
 }
 
-# 同进程的运行空间，避免另起 PowerShell 进程的启动时间错过安装过程。
-function New-Attack($temp, $stop) {
-    [PowerShell]::Create().AddScript($attack).AddArgument($temp).AddArgument($uninstall).AddArgument($info.new).AddArgument($stop)
-}
-
-function Test-Control($stop) {
-    if (Test-Path $stop) { Remove-Item $stop }
-    # 对照：同样的手法对没有保护的文件应当全部得手，否则“被拒绝”说明不了问题。
-    $dir = "$tmp\control\TaskManagerLite-update-x"
-    New-Item -ItemType Directory -Force $dir | Out-Null
-    Set-Content "$dir\TaskManagerLite-$($info.new)-setup.exe" ''
-    $ps = New-Attack "$tmp\control" $stop
-    $running = $ps.BeginInvoke()
-    Start-Sleep -Milliseconds 500
-    Set-Content $stop ''
-    $result = @($ps.EndInvoke($running))[0]
-    $ps.Dispose()
-    Remove-Item $stop
-    Check ($result.Broken -match '改写' -and $result.Broken -match '重命名文件' -and $result.Broken -match '重命名目录') '对照：没有保护的文件能被改写和重命名'
+# 直接走提权子进程用的入口。
+function Invoke-Apply($dir) {
+    $p = Start-Process $appExe -ArgumentList '--apply-update', "`"$dir`"" -PassThru
+    $null = $p.Handle
+    if (-not $p.WaitForExit(20000)) { $p.Kill(); return -1 }
+    $p.ExitCode
 }
 
 function Test-Update {
     '== 完整更新'
-    $stop = "$tmp\stop-attack"
-    if (-not $FunctionalOnly) { Test-Control $stop }
     if ($interactive) {
         New-Item -ItemType Directory -Force $env:TML_SETTINGS_DIR | Out-Null
         $config = Join-Path $env:TML_SETTINGS_DIR 'settings.json'
         $initial = @{ theme = 'dark'; language = 'zh'; page = 1; resource = 'memory'; interval_index = 2; history_window = '5m'
             window = @{ x = 100; y = 60; width = 1080; height = 800; maximized = $true } }
         [IO.File]::WriteAllText($config, ($initial | ConvertTo-Json))
-        '请在设置页检查更新，下载中取消一次，重试后取消安装确认，再点退出并安装。'
+        '请在设置页检查更新，下载中取消一次，重试后取消更新确认，再点更新并重启。'
         $run = Start-Update 'ok' 'interactive'
     } else {
         $run = Start-Update 'ok' 'install'
     }
     $old = $run.Process.Id
     $startWait = if ($interactive) { 600 } else { 30 }
-    $started = WaitUntil { (Logs $run.Logs) -match '更新 启动安装包' } $startWait
-    Check $started '下载并校验完成，已启动安装包'
+    $started = WaitUntil { (Logs $run.Logs) -match '更新 开始替换' } $startWait
+    Check $started '下载并校验完成，开始替换'
     if ($interactive -and -not $started) { throw '交互验收超时' }
-    if (-not $FunctionalOnly) {
-        $ps = New-Attack $downloads $stop
-        $running = $ps.BeginInvoke()
-    }
     if ($ExpectCancel) {
         Check (WaitUntil { (Logs $run.Logs) -match '未开始安装 原因=已取消' } $Wait) '拒绝授权后程序得知已取消'
         Start-Sleep 1
         $run.Process.Refresh()
         Check (-not $run.Process.HasExited -and (Installed) -eq $info.old) '程序继续运行，没有安装'
     } else {
-        Check (WaitUntil { (Installed) -eq $info.new } $Wait) '新版已安装'
+        Check (WaitUntil { (Installed) -eq $info.new } $Wait) '卸载登记已是新版本'
         Check (WaitUntil { @(AppProcesses | Where-Object { $_.Id -ne $old }).Count -eq 1 } 20) '程序已自动重新打开'
-        Check $run.Process.HasExited '旧实例已退出'
+        Check ($run.Process.WaitForExit(10000)) '旧实例已退出'
         [void](WaitUntil { [regex]::Matches((Logs $run.Logs), '更新测试 程序版本=').Count -eq 2 } 10)
         $log = Logs $run.Logs
         $versions = [regex]::Matches($log, '更新测试 程序版本=(\S+)')
@@ -199,13 +151,13 @@ function Test-Update {
         Check ($versions.Count -eq 2 -and $versions[0].Groups[1].Value -eq $info.old -and
             $versions[1].Groups[1].Value -eq $info.new -and $info.old -ne $info.new -and
             $reopened.Count -eq 1 -and $reopened[0].MainModule.FileVersionInfo.ProductVersion -eq $info.new) "重启进程的程序版本与文件版本均已升级（$($info.old) → $($info.new)）"
-        Check ($log -match '安装包就绪，退出' -and $log -match '设置已保存') '旧实例保存设置后退出'
+        Check ($log -match '已替换程序，重新打开' -and $log -match '设置已保存') '旧实例保存设置后退出'
         $starts = [regex]::Matches($log, '启动 渲染器=\S+ 提权=(\w+)')
         Check ($starts.Count -eq 2 -and $starts[1].Groups[1].Value -eq "$elevated") "重新打开后的权限与更新前一致（提权=$elevated）"
         Check (-not (Debugger)) '没有重新打开用户已关闭的接管'
         if ($interactive) {
-            Check ($log -match '(?s)更新 下载结果=[^\r\n]*原因=已取消.*更新 下载结果=成功.*更新 启动安装包') '取消下载后重试成功'
-            Check ([regex]::Matches($log, '更新 启动安装包').Count -eq 1) '只启动一次安装包'
+            Check ($log -match '(?s)更新 下载结果=[^\r\n]*原因=已取消.*更新 下载结果=成功.*更新 开始替换') '取消下载后重试成功'
+            Check ([regex]::Matches($log, '更新 开始替换').Count -eq 1) '只替换一次'
             Check ([regex]::Matches($log, '设置 Some\(Loaded\)').Count -eq 2) '新旧版本都成功读取测试设置'
             $savedSettings = Get-Content -LiteralPath $config -Encoding UTF8 -Raw | ConvertFrom-Json
             foreach ($field in 'theme','language','page','resource','interval_index','history_window') {
@@ -213,19 +165,17 @@ function Test-Update {
             }
         }
     }
-    if (-not $FunctionalOnly) {
-        Set-Content $stop ''
-        $result = @($ps.EndInvoke($running))[0]
-        $ps.Dispose()
-        Check ($result.Tries -gt 0 -and -not $result.Broken) "安装期间替换安装包全部被拒绝（尝试 $($result.Tries) 次 $($result.Broken)）"
-    }
     if ($ExpectCancel) {
         Stop-Process -Id $old -Force
         $run.Process.WaitForExit()
         Leftovers | Remove-Item -Recurse -Force
     } else {
         # 重新打开的程序约 5 秒后开始清理。
-        Check (WaitUntil { @(Leftovers).Count -eq 0 } 30) '下载的安装包已清理'
+        Check (WaitUntil { @(Leftovers).Count -eq 0 } 30) '下载的文件已清理'
+        # 按机器安装时，未提权的新版删不掉 Program Files 里换下来的旧程序。
+        if ($Scope -eq 'User' -or $elevated) {
+            Check (WaitUntil { -not (Test-Path "$appExe.update-old") } 30) '换下来的旧程序已清理'
+        }
         AppProcesses | Stop-Process -Force
     }
 }
@@ -235,7 +185,7 @@ function Uninstall-All {
     AppProcesses | Stop-Process -Force
     if (Test-Path "$appDir\unins000.exe") {
         Start-Process "$appDir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
-        Check (WaitUntil { -not (Test-Path "$appDir\unins000.exe") -and -not (Installed) } 30) '已卸载'
+        Check (WaitUntil { -not (Test-Path "$appDir\unins000.exe") -and -not (Installed) -and -not (Test-Path $appDir) } 30) '已卸载，安装目录不留文件'
     }
     foreach ($path in "HKCU:\$testKey", "HKCU:\$testKey-autostart", $tmp) {
         if (Test-Path $path) { Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue }
@@ -270,7 +220,7 @@ try {
                 try {
                     if (Test-Path $f -PathType Leaf) {
                         $b = [IO.File]::ReadAllBytes($f); $c.Response.ContentLength64 = $b.Length
-                        if ($slow -and $f.EndsWith('.exe')) {
+                        if ($slow -and $f.EndsWith('.bin')) {
                             # 本机回环下载瞬间完成，交互验收分段发送以便观察进度和取消。
                             for ($i = 0; $i -lt $b.Length; $i += 65536) {
                                 $c.Response.OutputStream.Write($b, $i, [Math]::Min(65536, $b.Length - $i))

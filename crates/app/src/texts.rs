@@ -346,7 +346,7 @@ impl UpdateNote {
             Self::DownloadFailed(e) => download_error(e),
             Self::Ready(version) => trf("新版本 {0} 已下载并通过校验。", &[version]),
             Self::Starting { needs_admin: true } => tr("正在等待管理员授权…").into(),
-            Self::Starting { needs_admin: false } => tr("正在启动安装程序…").into(),
+            Self::Starting { needs_admin: false } => tr("正在更新…").into(),
             Self::InstallFailed(e) => install_error(e),
             Self::OpenFailed(e) => shell_error(e),
         }
@@ -361,18 +361,22 @@ pub fn download_error(e: &DownloadError) -> String {
         DownloadError::Unavailable => tr("这个版本不支持在应用内安装，请从“发布页面”下载。").into(),
         DownloadError::BadSignature => tr("未通过发布签名校验，已停止更新。文件可能不是官方发布的，请勿手动安装。").into(),
         DownloadError::ManifestMismatch => tr("更新信息与新版本不符，已停止更新。请稍后重试，或从“发布页面”查看。").into(),
-        DownloadError::Corrupt => tr("安装包不完整或已被改动，已删除。请重试。").into(),
-        DownloadError::Disk(e) => trf("无法保存安装包：{0}", &[&e]),
+        DownloadError::Corrupt => tr("更新文件不完整或已被改动，已删除。请重试。").into(),
+        DownloadError::Disk(e) => trf("无法保存更新文件：{0}", &[&e]),
         DownloadError::Verification(e) => trf("系统无法完成校验（错误码 {0}），请稍后重试。", &[&e.code()]),
     }
 }
 
-/// 没能开始安装的原因（#100）；本程序继续运行。
+/// 没能完成更新的原因（#100）。
 pub fn install_error(e: &InstallError) -> String {
     match e {
-        InstallError::Cancelled => tr("已取消安装，当前版本继续运行。").into(),
-        InstallError::Launch(e) => trf("无法启动安装程序：{0}", &[&e]),
-        InstallError::SetupExited(code) => trf("安装程序提前结束（退出码 {0}），没有开始安装。", &[&code]),
+        InstallError::Cancelled => tr("已取消授权，当前版本继续运行。").into(),
+        InstallError::Launch(e) => trf("无法启动更新：{0}", &[&e]),
+        InstallError::Invalid => tr("更新文件未通过核对，没有更新，当前版本继续运行。").into(),
+        InstallError::Replace(e) => trf("无法替换程序文件（{0}），当前版本继续运行。", &[&e]),
+        InstallError::Failed(code) => trf("更新异常结束（退出码 {0}），请重新打开本程序确认版本。", &[&code]),
+        InstallError::Timeout => tr("更新超时，请稍后重新打开本程序确认版本。").into(),
+        InstallError::Restart(e) => trf("已经更新，但无法自动重新打开（{0}），请手动打开本程序。", &[&e]),
     }
 }
 

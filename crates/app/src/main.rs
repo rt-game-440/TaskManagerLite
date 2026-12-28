@@ -129,6 +129,10 @@ fn recover_settings(store: Store, error: std::io::Error) -> Result<Recovery, sli
 }
 
 fn main() -> Result<ExitCode, slint::PlatformError> {
+    // 应用内更新的提权子进程（#100）：核对更新文件、替换本程序后退出。
+    if let Some(code) = tml_core::update::run_apply_cli(&std::env::args_os().collect::<Vec<_>>()) {
+        std::process::exit(code);
+    }
     if let Some(code) = tml_core::startup::run_cli(&std::env::args().collect::<Vec<_>>()) {
         std::process::exit(code);
     }

@@ -11,10 +11,14 @@ use windows::Win32::Security::Cryptography::{
 
 use super::Version;
 
-const FORMAT: u64 = 1;
+const FORMAT: u64 = 2;
 const PRODUCT: &str = "TaskManagerLite";
-/// 安装包大小上限：远大于实际安装包，只防止异常清单耗尽磁盘。
-const MAX_INSTALLER: u64 = 512 << 20;
+/// 更新文件大小上限：远大于实际程序，只防止异常清单耗尽磁盘或内存。
+const MAX_PAYLOAD: u64 = 256 << 20;
+/// 清单与签名都只有几百字节。
+pub(super) const MAX_MANIFEST: u64 = 16 * 1024;
+pub(super) const MANIFEST_NAME: &str = "update.json";
+pub(super) const SIGNATURE_NAME: &str = "update.json.sig";
 
 /// P-256 公钥的 X‖Y，或签名的 r‖s。
 pub(super) type Bytes64 = [u8; 64];
@@ -124,12 +128,19 @@ pub(super) struct Manifest {
     pub sha256: Sha256,
 }
 
-/// 安装包文件名由版本号决定，与 scripts/release.ps1 一致。
-pub(super) fn installer_name(version: &Version) -> String {
-    format!("{PRODUCT}-{version}-setup.exe")
+/// 更新文件（新版主程序）的文件名由版本号决定，与 scripts/lib/update-sign.ps1 一致。
+/// 不用 `.exe` 扩展名，免得用户从发布页下载后直接运行。
+pub(super) fn payload_name(version: &Version) -> String {
+    format!("{PRODUCT}-{version}-update.bin")
 }
 
 impl Manifest {
+    /// 清单声明的版本号；只用于已验签的清单。
+    pub(super) fn version_of(bytes: &[u8]) -> Option<Version> {
+        let json: Value = serde_json::from_slice(bytes).ok()?;
+        Version::parse(json.get("version")?.as_str()?)
+    }
+
     /// 解析已验签的清单；格式、产品名、版本号或文件名与期望不符时返回 `None`。
     pub(super) fn parse(bytes: &[u8], expected: &Version) -> Option<Self> {
         let json: Value = serde_json::from_slice(bytes).ok()?;
@@ -138,8 +149,8 @@ impl Manifest {
         let matches = json.get("format").and_then(Value::as_u64) == Some(FORMAT)
             && text("product") == Some(PRODUCT)
             && text("version") == Some(expected.to_string().as_str())
-            && text("installer") == Some(installer_name(expected).as_str())
-            && (1..=MAX_INSTALLER).contains(&size);
+            && text("file") == Some(payload_name(expected).as_str())
+            && (1..=MAX_PAYLOAD).contains(&size);
         if !matches {
             return None;
         }
@@ -246,8 +257,8 @@ pub(super) mod tests {
 
     pub(crate) fn json(version: &str, size: u64, sha256: &str) -> Value {
         serde_json::json!({
-            "format": 1, "product": "TaskManagerLite", "version": version,
-            "installer": format!("TaskManagerLite-{version}-setup.exe"), "size": size, "sha256": sha256,
+            "format": 2, "product": "TaskManagerLite", "version": version,
+            "file": format!("TaskManagerLite-{version}-update.bin"), "size": size, "sha256": sha256,
         })
     }
 
@@ -260,11 +271,11 @@ pub(super) mod tests {
         // 旧版本的合法清单不能冒充新版本。
         assert_eq!(parse(&json("0.5.0", 10, &"ab".repeat(32))), None);
         for (key, value) in [
-            ("format", Value::from(2)),
+            ("format", Value::from(1)),
             ("product", "Other".into()),
-            ("installer", r"..\evil.exe".into()),
+            ("file", r"..\evil.exe".into()),
             ("size", 0.into()),
-            ("size", (MAX_INSTALLER + 1).into()),
+            ("size", (MAX_PAYLOAD + 1).into()),
             ("size", (-1).into()),
             ("sha256", "zz".repeat(32).into()),
             ("sha256", "ab".into()),

@@ -405,7 +405,7 @@ export component SettingsPage inherits Rectangle {
                     Button {
                         text: SettingsData.update-phase == UpdatePhase.available ? @tr("下载并安装")
                             : SettingsData.update-phase == UpdatePhase.downloading ? @tr("取消")
-                            : SettingsData.update-phase == UpdatePhase.ready || SettingsData.update-phase == UpdatePhase.installing ? @tr("退出并安装")
+                            : SettingsData.update-phase == UpdatePhase.ready || SettingsData.update-phase == UpdatePhase.installing ? @tr("更新并重启")
                             : @tr("检查更新");
                         primary: SettingsData.update-phase == UpdatePhase.available || SettingsData.update-phase == UpdatePhase.ready;
                         enabled: SettingsData.update-phase != UpdatePhase.checking && SettingsData.update-phase != UpdatePhase.installing;

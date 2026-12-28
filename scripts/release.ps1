@@ -1,4 +1,4 @@
-# 本地发布：测试 → release 构建 → 安装包、SHA256 与已签名的更新清单 → 创建 v<版本> 标签和 GitHub Release。
+# 本地发布：测试 → release 构建 → 安装包、SHA256、应用内更新文件与已签名的更新清单 → 创建 v<版本> 标签和 GitHub Release。
 # 发布前先更新 Cargo.toml 的工作区版本，提交并推送到 main。需要 PowerShell 7、gh（已登录）和 Inno Setup 6。
 # 更新清单用日常私钥签名（ADR 0011，用 scripts/new-update-key.ps1 生成），开始时会询问私钥口令。
 # 用法：pwsh scripts/release.ps1 -UpdateKey <私钥.pem> [-Tag v0.5.0-rc.1]
@@ -68,8 +68,13 @@ $asset = "target/installer/TaskManagerLite-$version-setup.exe"
 $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLower()
 Set-Content "$asset.sha256" "$hash  $(Split-Path $asset -Leaf)" -Encoding utf8NoBOM
 
+# 应用内更新只替换主程序（ADR 0011），清单签的是这一份。
 $manifest = @()
-if ($signer) { $manifest = @(New-UpdateManifest $asset $version $signer $trusted (Split-Path $asset)) }
+if ($signer) {
+    $payload = "target/installer/TaskManagerLite-$version-update.bin"
+    Copy-Item target/release/TaskManagerLite.exe $payload -Force
+    $manifest = @($payload) + @(New-UpdateManifest $payload $version $signer $trusted (Split-Path $asset))
+}
 
 if ($DryRun) {
     "试跑完成，未发布：$asset"

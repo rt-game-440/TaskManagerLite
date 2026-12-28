@@ -32,7 +32,7 @@ try {
     $key = Read-UpdateKey $pem $pass
     Set-Content "$tmp/setup.exe" 'x'
     $files = @(New-UpdateManifest "$tmp/setup.exe" '1.2.3' $key $trusted $tmp)
-    Check ($files.Count -eq 2 -and (Get-Content $files[0] -Raw | ConvertFrom-Json).installer -eq 'TaskManagerLite-1.2.3-setup.exe') '生成清单与签名并回验'
+    Check ($files.Count -eq 2 -and (Get-Content $files[0] -Raw | ConvertFrom-Json).file -eq 'TaskManagerLite-1.2.3-update.bin') '生成清单与签名并回验'
     Check (Test-Throws { New-UpdateManifest "$tmp/setup.exe" '1.2.3' $key @($trusted[1]) $tmp } '回验失败') '公钥不匹配时中止'
     $key.Dispose()
 } finally {

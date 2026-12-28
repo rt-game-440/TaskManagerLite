@@ -113,6 +113,12 @@ impl SingleInstance {
 }
 
 /// 尝试成为唯一实例。`relaunch` 为真（提权重启）时，旧实例还没退出、仍占着锁：
+/// 启动 `exe` 接替本进程（更新后打开新版）。新实例带 `--wait-for`，等本进程退出后再取单实例锁；
+/// 沿用本进程的权限。
+pub fn relaunch(exe: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new(exe).args([WAIT_FOR_ARG, &std::process::id().to_string()]).spawn().map(drop)
+}
+
 /// 轮询互斥量直到旧实例退出，最长 [`RELAUNCH_TIMEOUT`]，超时按已有实例处理。
 pub fn acquire(relaunch: bool) -> Acquired {
     let deadline = Instant::now() + if relaunch { RELAUNCH_TIMEOUT } else { Duration::ZERO };

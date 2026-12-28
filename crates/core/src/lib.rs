@@ -57,7 +57,7 @@ pub use disks::{DiskVolume, MediaType, PhysicalDisk};
 pub use error::{ElevationError, SystemError};
 pub use etw::{DiskTrace, StartError, TraceGuard, TraceState, stop_all as stop_disk_trace};
 pub use icon::{IconBitmap, default_icon, file_icon};
-pub use instance::{Acquired, SingleInstance, acquire, activate_own_window, is_relaunch};
+pub use instance::{Acquired, SingleInstance, acquire, activate_own_window, is_relaunch, relaunch};
 pub use memory::{MemoryHardware, MemoryStatus};
 pub use procctl::{
     AffinityInfo, ControlState, EcoOutcome, PriorityClass, ProcessControlError, affinity, control_state, eco_enabled,

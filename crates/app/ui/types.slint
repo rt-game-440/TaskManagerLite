@@ -169,7 +169,7 @@ export enum ConfirmKind {
     dump,
     // 转储创建完成（name 是文件名，主按钮打开所在文件夹）。
     dump-done,
-    // 退出并安装新版本（name 是版本号，descendants 为 1 表示需要管理员授权）。
+    // 更新到新版本并重启（name 是版本号，descendants 为 1 表示需要管理员授权）。
     install-update,
 }
 
@@ -183,6 +183,6 @@ export enum UpdatePhase {
     downloading,
     // 已下载并通过校验。
     ready,
-    // 等待安装包取得授权。
+    // 等待授权并替换程序。
     installing,
 }

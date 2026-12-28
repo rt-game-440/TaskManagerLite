@@ -28,10 +28,10 @@ function Get-TrustedUpdateKeys([string]$root) {
 }
 
 # 在 $outDir 写出 update.json 与 update.json.sig，并用 $trusted 里的公钥回验；返回两个文件的路径。
-function New-UpdateManifest([string]$installer, [string]$version, [System.Security.Cryptography.ECDsa]$key, [string[]]$trusted, [string]$outDir) {
+function New-UpdateManifest([string]$payload, [string]$version, [System.Security.Cryptography.ECDsa]$key, [string[]]$trusted, [string]$outDir) {
     $manifest = [ordered]@{
-        format = 1; product = 'TaskManagerLite'; version = $version; installer = "TaskManagerLite-$version-setup.exe"
-        size = (Get-Item $installer).Length; sha256 = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
+        format = 2; product = 'TaskManagerLite'; version = $version; file = "TaskManagerLite-$version-update.bin"
+        size = (Get-Item $payload).Length; sha256 = (Get-FileHash $payload -Algorithm SHA256).Hash.ToLower()
     }
     $json = Join-Path (Resolve-Path $outDir).Path 'update.json'
     [IO.File]::WriteAllText($json, ($manifest | ConvertTo-Json) + "`n")

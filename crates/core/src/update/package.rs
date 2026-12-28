@@ -1,4 +1,4 @@
-//! 下载、校验并持有安装包（ADR 0011）。
+//! 下载、校验并持有更新文件（ADR 0011）。
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -9,13 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
-use super::manifest::{self, Hasher, Manifest};
+use super::manifest::{self, Hasher, MANIFEST_NAME, MAX_MANIFEST, Manifest, SIGNATURE_NAME};
 use super::{Release, UpdateError, Version, http};
 use crate::error::SystemError;
 
 const DIR_PREFIX: &str = "TaskManagerLite-update-";
-/// 清单与签名都只有几百字节。
-const MAX_MANIFEST: usize = 16 * 1024;
 
 /// 下载或校验失败的原因。界面层按枚举映射文案。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,13 +22,13 @@ pub enum DownloadError {
     Cancelled,
     /// 网络失败。
     Network(UpdateError),
-    /// 发布里缺少清单、签名或安装包，或本程序没有内置公钥。
+    /// 发布里缺少清单、签名或更新文件，或本程序没有内置公钥。
     Unavailable,
     /// 清单的签名无效。
     BadSignature,
-    /// 清单内容与要安装的版本不符。
+    /// 清单内容与要更新的版本不符。
     ManifestMismatch,
-    /// 安装包的大小或 SHA-256 与清单不符。
+    /// 更新文件的大小或 SHA-256 与清单不符。
     Corrupt,
     /// 写入或读取临时文件失败。
     Disk(SystemError),
@@ -74,14 +72,13 @@ fn download_base() -> String {
     format!("{}/download", super::RELEASES_PAGE)
 }
 
-/// 已通过校验的安装包。存活期间文件不能被改写、删除或重命名；释放时删除文件。
+/// 已通过校验的更新。存活期间更新文件不能被改写、删除或重命名；释放时删除下载的文件。
 #[derive(Debug)]
 pub struct Package {
     version: Version,
+    /// 只读句柄，仅共享读取。声明在 `dir` 之前：先关句柄才能删除文件。
+    _file: File,
     dir: TempDir,
-    path: PathBuf,
-    /// 只读句柄，仅共享读取。
-    file: Option<File>,
 }
 
 impl Package {
@@ -89,27 +86,15 @@ impl Package {
         &self.version
     }
 
-    pub(super) fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// 安装包已接手保护：只释放句柄，文件留给下次启动时清理。
-    pub fn hand_over(mut self) {
-        self.dir.0 = None;
-        self.file = None;
+    /// 存放清单、签名和更新文件的目录。
+    pub(super) fn dir(&self) -> &Path {
+        self.dir.0.as_path()
     }
 }
 
-impl Drop for Package {
-    fn drop(&mut self) {
-        // 先关句柄，随后 `dir` 才能删除文件。
-        self.file = None;
-    }
-}
-
-/// 释放时连同里面的安装包一起删除的临时目录。
+/// 释放时连同下载的文件一起删除的临时目录。
 #[derive(Debug)]
-struct TempDir(Option<PathBuf>);
+struct TempDir(PathBuf);
 
 impl TempDir {
     fn create(root: &Path) -> Result<Self, DownloadError> {
@@ -120,37 +105,37 @@ impl TempDir {
         let name: String = random.iter().map(|b| format!("{b:02x}")).collect();
         let path = root.join(format!("{DIR_PREFIX}{name}"));
         fs::create_dir(&path)?;
-        Ok(Self(Some(path)))
+        Ok(Self(path))
     }
 }
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        if let Some(path) = &self.0 {
-            let _ = remove_update_dir(path);
-        }
+        let _ = remove_update_dir(&self.0);
     }
 }
 
-/// 只删除本程序放进去的安装包和空目录，不递归，免得误删别的内容。
+/// 只删除本程序放进去的文件和空目录，不递归，免得误删别的内容。
 fn remove_update_dir(dir: &Path) -> io::Result<()> {
     for entry in fs::read_dir(dir)?.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if let Some(version) = name.strip_prefix("TaskManagerLite-")
-            .and_then(|s| s.strip_suffix("-setup.exe"))
-            .and_then(Version::parse)
-            && manifest::installer_name(&version) == name
-            && entry.file_type()?.is_file()
-        {
+        let ours = name == MANIFEST_NAME
+            || name == SIGNATURE_NAME
+            || name.strip_prefix("TaskManagerLite-")
+                .and_then(|s| s.strip_suffix("-update.bin"))
+                .and_then(Version::parse)
+                .is_some_and(|v| manifest::payload_name(&v) == name);
+        if ours && entry.file_type()?.is_file() {
             fs::remove_file(entry.path())?;
         }
     }
     fs::remove_dir(dir)
 }
 
-/// 删除以前留下的更新目录，返回仍被占用而没删掉的个数（刚更新完时安装包还没退出）。
+/// 删除以前留下的更新目录和换下来的旧程序，返回仍被占用而没删掉的目录个数。
 pub fn clean_leftovers() -> usize {
+    super::apply::remove_replaced();
     clean_leftovers_in(&std::env::temp_dir())
 }
 
@@ -169,7 +154,7 @@ fn clean_leftovers_in(root: &Path) -> usize {
         .count()
 }
 
-/// 下载 `release` 的清单、签名和安装包并逐项校验（阻塞，放在后台线程调用）。
+/// 下载 `release` 的清单、签名和更新文件并逐项校验（阻塞，放在后台线程调用）。
 /// 任何一步失败或 `cancel` 置位，都会删除已下载的文件。`progress` 收到已下载与总字节数。
 pub fn download(
     release: &Release,
@@ -201,7 +186,7 @@ fn read_small(mut body: impl Body) -> Result<Vec<u8>, DownloadError> {
             return Ok(out);
         }
         out.extend_from_slice(&buf[..n]);
-        if out.len() > MAX_MANIFEST {
+        if out.len() as u64 > MAX_MANIFEST {
             return Err(DownloadError::ManifestMismatch);
         }
     }
@@ -225,19 +210,22 @@ fn download_from<B: Body>(
     if release.tag != format!("v{version}") || Version::parse(current).is_none_or(|c| *version <= c) {
         return Err(DownloadError::ManifestMismatch);
     }
-    let text = read_small(source("update.json")?)?;
+    let text = read_small(source(MANIFEST_NAME)?)?;
     check_cancel()?;
-    let signature = read_small(source("update.json.sig")?)?;
+    let signature = read_small(source(SIGNATURE_NAME)?)?;
     check_cancel()?;
     if !manifest::signed_by_any(keys, &text, &signature).map_err(DownloadError::Verification)? {
         return Err(DownloadError::BadSignature);
     }
     let manifest = Manifest::parse(&text, version).ok_or(DownloadError::ManifestMismatch)?;
 
-    let name = manifest::installer_name(version);
+    let name = manifest::payload_name(version);
     let mut body = source(&name)?;
     let dir = TempDir::create(root)?;
-    let path = dir.0.as_deref().unwrap_or(root).join(&name);
+    // 提权子进程会自己重新验签，清单和签名要和更新文件放在一起。
+    fs::write(dir.0.join(MANIFEST_NAME), &text)?;
+    fs::write(dir.0.join(SIGNATURE_NAME), &signature)?;
+    let path = dir.0.join(&name);
     let mut file = OpenOptions::new().write(true).create_new(true).share_mode(0).open(&path)?;
     let mut buf = vec![0u8; 64 * 1024];
     let mut received = 0u64;
@@ -260,7 +248,7 @@ fn download_from<B: Body>(
             }
         }
     };
-    // 写句柄开着时系统不允许运行这个文件，所以关闭后以只读方式重新打开，再从新句柄校验全部内容。
+    // 关闭写句柄后以只读方式重新打开，再从新句柄校验全部内容。
     drop(file);
     written?;
     let mut file = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0).open(&path)?;
@@ -269,7 +257,7 @@ fn download_from<B: Body>(
         return Err(DownloadError::Corrupt);
     }
     check_cancel()?;
-    Ok(Package { version: version.clone(), dir, path, file: Some(file) })
+    Ok(Package { version: version.clone(), _file: file, dir })
 }
 
 /// 大小不符返回 `None`。
@@ -309,7 +297,7 @@ mod tests {
         release: Release,
     }
 
-    const SETUP: &str = "TaskManagerLite-0.6.0-setup.exe";
+    const SETUP: &str = "TaskManagerLite-0.6.0-update.bin";
 
     impl Fixture {
         fn new(name: &str) -> Self {
@@ -366,14 +354,14 @@ mod tests {
         let package = f.run_with("0.5.0", &AtomicBool::new(false), |n, total| last = (n, total)).unwrap();
         assert_eq!(last, (200_000, 200_000));
         assert_eq!(package.version().to_string(), "0.6.0");
-        let path = package.path().to_owned();
-        let dir = path.parent().unwrap().to_owned();
-        assert_eq!(fs::read(&path).unwrap().len(), 200_000, "允许读取与运行");
+        let dir = package.dir().to_owned();
+        let path = dir.join(SETUP);
+        assert_eq!(fs::read(&path).unwrap().len(), 200_000, "允许读取");
         assert!(OpenOptions::new().write(true).open(&path).is_err());
         assert!(fs::remove_file(&path).is_err());
         assert!(fs::rename(&path, dir.join("x.exe")).is_err());
         assert!(fs::rename(&dir, f.root.join("moved")).is_err());
-        assert_eq!(clean_leftovers_in(&f.root), 1, "使用中的安装包不清理");
+        assert_eq!(clean_leftovers_in(&f.root), 1, "使用中的更新文件不清理");
         drop(package);
         assert!(!dir.exists());
     }
@@ -385,30 +373,30 @@ mod tests {
         fs::create_dir(&backup).unwrap();
         fs::write(backup.join(SETUP), b"backup").unwrap();
         let dir = TempDir::create(&f.root).unwrap();
-        let path = dir.0.as_ref().unwrap();
-        for name in ["TaskManagerLite-copy-setup.exe", "TaskManagerLite-v1.0.0-setup.exe", SETUP] {
+        let path = &dir.0;
+        for name in ["TaskManagerLite-copy-update.bin", "TaskManagerLite-v1.0.0-update.bin", SETUP] {
             fs::write(path.join(name), b"test").unwrap();
         }
         assert_eq!(clean_leftovers_in(&f.root), 1);
         assert!(backup.join(SETUP).exists());
-        assert!(path.join("TaskManagerLite-copy-setup.exe").exists());
-        assert!(path.join("TaskManagerLite-v1.0.0-setup.exe").exists());
+        assert!(path.join("TaskManagerLite-copy-update.bin").exists());
+        assert!(path.join("TaskManagerLite-v1.0.0-update.bin").exists());
         assert!(!path.join(SETUP).exists());
     }
 
     #[test]
-    fn handed_over_package_is_left_for_cleanup() {
-        let f = Fixture::new("handover");
-        let package = f.run_with("0.5.0", &AtomicBool::new(false), |_, _| {}).unwrap();
-        let path = package.path().to_owned();
-        package.hand_over();
-        assert!(path.exists());
-        // 目录里有不认识的文件时不删。
-        let extra = path.parent().unwrap().join("other.txt");
-        fs::write(&extra, "x").unwrap();
+    fn leftover_with_unknown_files_is_kept() {
+        let f = Fixture::new("leftover");
+        let dir = TempDir::create(&f.root).unwrap();
+        let path = dir.0.clone();
+        // 模拟上次运行被强制结束，没来得及清理。
+        std::mem::forget(dir);
+        for name in [MANIFEST_NAME, SIGNATURE_NAME, SETUP, "other.txt"] {
+            fs::write(path.join(name), "x").unwrap();
+        }
         assert_eq!(clean_leftovers_in(&f.root), 1);
-        assert!(extra.exists());
-        fs::remove_file(&extra).unwrap();
+        assert!(path.join("other.txt").exists());
+        fs::remove_file(path.join("other.txt")).unwrap();
         assert_eq!(clean_leftovers_in(&f.root), 0);
         assert_eq!(fs::read_dir(&f.root).unwrap().count(), 0);
     }
@@ -433,7 +421,7 @@ mod tests {
         assert_eq!(f.error(), DownloadError::ManifestMismatch);
         f.sign(json("0.5.9", 200_000, &"ab".repeat(32)).to_string().into_bytes());
         assert_eq!(f.error(), DownloadError::ManifestMismatch, "旧版清单冒充新版本");
-        f.files.insert("update.json".into(), vec![b' '; MAX_MANIFEST + 1]);
+        f.files.insert("update.json".into(), vec![b' '; MAX_MANIFEST as usize + 1]);
         assert_eq!(f.error(), DownloadError::ManifestMismatch, "清单过大");
     }
 

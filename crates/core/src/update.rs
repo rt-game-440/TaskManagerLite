@@ -1,14 +1,14 @@
 //! 应用内更新。本文件是检查更新（#99，ADR 0008）：向 GitHub Releases 查询最新正式版，与当前版本按语义化版本比较。
-//! 下载、验签与安装（#100，ADR 0011）在子模块里。
+//! 下载、验签与替换主程序（#100，ADR 0011）在子模块里。
 //!
 //! 只在用户点击时联网。响应的解析与比较是纯函数，可脱离网络单测。
 
+mod apply;
 mod http;
-mod install;
 mod manifest;
 mod package;
 
-pub use install::{InstallError, InstallScope, PendingInstall, install_scope};
+pub use apply::{InstallError, InstallScope, apply, install_scope, run_apply_cli};
 pub use package::{DownloadError, Package, clean_leftovers, download, updates_enabled};
 
 use crate::error::SystemError;

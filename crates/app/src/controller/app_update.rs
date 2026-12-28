@@ -1,9 +1,10 @@
-//! 设置页的“更新”分组：检查更新（#99，ADR 0008），下载、校验并安装新版本（#100，ADR 0011）。
+//! 设置页的“更新”分组：检查更新（#99，ADR 0008），下载、校验并换成新版本（#100，ADR 0011）。
 //!
-//! 阶段依次为 空闲 → 检查 → 有新版本 → 下载 → 可安装 → 等待安装包；失败或取消时退回上一个可操作的阶段。
+//! 阶段依次为 空闲 → 检查 → 有新版本 → 下载 → 可安装 → 替换程序；失败或取消时退回上一个可操作的阶段。
 //! 联网、写盘和等待授权都在后台线程，结果回到界面线程。
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,8 +12,8 @@ use std::time::Duration;
 
 use slint::ComponentHandle;
 use tml_core::update::{
-    DownloadError, InstallError, InstallScope, LATEST_RELEASE_API, Package, PendingInstall, RELEASES_PAGE, Release,
-    UpdateError, UpdateStatus, check_for_update, clean_leftovers, download, install_scope, update_url,
+    DownloadError, InstallError, InstallScope, LATEST_RELEASE_API, Package, RELEASES_PAGE, Release,
+    UpdateError, UpdateStatus, apply, check_for_update, clean_leftovers, download, install_scope, update_url,
     updates_enabled,
 };
 
@@ -280,30 +281,42 @@ impl Controller {
         let Some(package) = self.update.package.take() else { return };
         let needs_admin = scope == InstallScope::Machine && !tml_core::is_elevated();
         self.set_update(UpdatePhase::Installing, UpdateNote::Starting { needs_admin }, false);
-        self.log.borrow_mut().line("更新 启动安装包");
+        self.log.borrow_mut().line("更新 开始替换");
         let spawned = spawn_then(
             "install-update",
             move || {
-                let result = PendingInstall::start(&package, scope).and_then(PendingInstall::wait_ready);
+                let result = apply(&package, scope);
                 (package, result)
             },
             |c, (package, result)| c.finish_install(package, result),
         );
         if let Err(e) = spawned {
-            // 安装包已随线程闭包释放，需要重新下载。
+            // 更新文件已随线程闭包释放，需要重新下载。
             let error = InstallError::Launch(e.into());
             self.log.borrow_mut().line(format!("更新 未开始安装 {}", crate::logging::install_failure(&error)));
             self.set_update(UpdatePhase::Available, UpdateNote::InstallFailed(error), true);
         }
     }
 
-    /// 安装包已就绪则保存设置并退出，由它接着安装并重新打开本程序；否则继续运行，可以再次安装。
-    fn finish_install(&self, package: Package, result: Result<(), InstallError>) {
+    /// 已换成新版则打开它并退出；否则继续运行，可以再次尝试。
+    fn finish_install(&self, package: Package, result: Result<PathBuf, InstallError>) {
         match result {
-            Ok(()) => {
-                self.log.borrow_mut().line("更新 安装包就绪，退出");
-                package.hand_over();
-                self.quit_now();
+            Ok(exe) => {
+                // 删除下载的文件。
+                drop(package);
+                self.save_settings();
+                match tml_core::relaunch(&exe) {
+                    Ok(()) => {
+                        self.log.borrow_mut().line("更新 已替换程序，重新打开");
+                        self.quit_now();
+                    }
+                    Err(e) => {
+                        let error = InstallError::Restart(e.into());
+                        self.log.borrow_mut().line(format!("更新 重新打开失败 {}", crate::logging::install_failure(&error)));
+                        self.update.target.take();
+                        self.set_update(UpdatePhase::Idle, UpdateNote::InstallFailed(error), true);
+                    }
+                }
             }
             Err(e) => {
                 self.log.borrow_mut().line(format!("更新 未开始安装 {}", crate::logging::install_failure(&e)));
@@ -326,7 +339,7 @@ impl Controller {
     }
 }
 
-/// 启动一段时间后在后台清理上次更新留下的安装包；刚更新完时安装包可能还没退出，稍后重试。
+/// 启动一段时间后在后台清理上次更新留下的文件；刚更新完时旧进程可能还没退出，稍后重试。
 pub fn clean_leftovers_later() {
     let _ = std::thread::Builder::new().name("clean-update".into()).stack_size(128 * 1024).spawn(|| {
         for _ in 0..6 {
