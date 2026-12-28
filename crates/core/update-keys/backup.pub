@@ -1,1 +1,2 @@
-# 尚未生成。用 scripts/new-update-key.ps1 生成密钥时自动写入公钥（见 ADR 0011）。
+# backup 公钥（P-256，X‖Y），由 scripts/new-update-key.ps1 写入。
+5ad1207504db1894f1a9ad86ed5dc6f36d38a6521471b51c5d323dadd699c62eb3aab1eb2d3c7d00db895d592c03083c2a0002dbd9806ceefa006586fa0e3ca8
