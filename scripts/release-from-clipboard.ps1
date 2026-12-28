@@ -4,11 +4,14 @@
 param([switch]$DryRun)
 
 $ErrorActionPreference = 'Stop'
-Read-Host '去密码管理器复制整段私钥（含 BEGIN 和 END 两行），然后回到这里按回车' | Out-Null
 $label = 'ENCRYPTED PRIVATE KEY'
-if ("$(Get-Clipboard -Raw)" -notmatch "(?s)-----BEGIN $label-----(.*?)-----END $label-----") {
-    throw "剪贴板里没有完整的带口令私钥：应以 -----BEGIN $label----- 开头、-----END $label----- 结尾"
+Write-Host '现在去密码管理器复制整段私钥（含 BEGIN 和 END 两行）。只复制，不要粘贴到这里，复制后脚本自动继续。'
+$deadline = (Get-Date).AddMinutes(5)
+while ("$(Get-Clipboard -Raw)" -notmatch "(?s)-----BEGIN $label-----(.*?)-----END $label-----") {
+    if ((Get-Date) -gt $deadline) { throw "5 分钟内剪贴板里没有出现完整的带口令私钥，已退出" }
+    Start-Sleep -Milliseconds 500
 }
+Write-Host '已读到私钥，剪贴板会清空。'
 # 密码管理器的单行字段会丢掉换行，按 PEM 格式重新排版。
 $body = $Matches[1] -replace '\s|\\n|\\r'
 $pem = @("-----BEGIN $label-----") + ($body -split '(.{64})' -ne '') + "-----END $label-----"
