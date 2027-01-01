@@ -4202,7 +4202,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tml-app"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "embed-manifest",
  "raw-window-handle",
@@ -4216,7 +4216,7 @@ dependencies = [
 
 [[package]]
 name = "tml-core"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "serde_json",
  "windows",
