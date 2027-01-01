@@ -55,6 +55,11 @@ fn exe() -> std::io::Result<std::path::PathBuf> {
     std::env::current_exe()
 }
 
+fn taskmgr_status() -> Result<Registration, IfeoError> {
+    let exe = exe().map_err(|e| IfeoError::System(e.into()))?;
+    tml_core::Ifeo::from_env()?.status(&exe)
+}
+
 impl Controller {
     pub(super) fn bind_settings(self: &Rc<Self>, ui: &AppWindow) {
         let data = ui.global::<SettingsData>();
@@ -237,14 +242,36 @@ impl Controller {
         }
     }
 
+    /// 只关闭还未作答的提醒。确认后需保留授权进度或失败说明。
+    pub(super) fn dismiss_taskmgr_on_close(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_taskmgr_prompt() && !self.settings.borrow().skip_taskmgr_prompt {
+            self.settings.borrow_mut().skip_taskmgr_prompt = ui.get_taskmgr_skip();
+            ui.set_taskmgr_prompt(false);
+        }
+    }
+
+    pub fn log_taskmgr_registration(&self) {
+        let result = spawn_then(
+            "taskmgr-status",
+            || match taskmgr_status() {
+                Ok(registration) => registration.exit_code(),
+                Err(e) => e.exit_code(),
+            },
+            |c, code| c.log.borrow_mut().line(format!("接管任务管理器 意愿=开 登记结果码={code}")),
+        );
+        if result.is_err() {
+            self.log.borrow_mut().line("接管任务管理器 状态查询线程创建失败");
+        }
+    }
+
     fn taskmgr_busy(&self) -> bool {
         self.ui.upgrade().is_some_and(|ui| ui.global::<SettingsData>().get_taskmgr_busy())
     }
 
     /// 读取 IFEO 登记状态写回界面；`error` 是刚才修改失败的原因，优先显示。
     fn refresh_taskmgr(&self, error: Option<IfeoError>) {
-        let status = tml_core::Ifeo::from_env()
-            .and_then(|ifeo| exe().map_err(|e| IfeoError::System(e.into())).and_then(|exe| ifeo.status(&exe)));
+        let status = taskmgr_status();
         let wanted = self.settings.borrow().replace_taskmgr;
         let portable = self.portable();
         let (note, is_error) = match error {

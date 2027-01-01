@@ -63,7 +63,7 @@ const UNRESTRICTED_FLAGS: [&str; 12] = [
 enum Recovery {
     Close,
     Temporary,
-    Loaded(Box<Settings>),
+    Loaded(Store, Box<Settings>, LoadOutcome),
 }
 
 fn show_read_error(dialog: &SettingsRecovery, error: std::io::Error) {
@@ -76,8 +76,16 @@ fn show_read_error(dialog: &SettingsRecovery, error: std::io::Error) {
     });
 }
 
+// 标记查询失败时允许重新定位。已选定目录后只重试读取同一份设置。
+fn load_settings(store: &mut Option<Store>) -> std::io::Result<Option<(Settings, LoadOutcome)>> {
+    if store.is_none() {
+        *store = Store::from_env()?;
+    }
+    store.as_ref().map(Store::load).transpose()
+}
+
 /// 尚未读到原设置时不启动控制器，避免退出、改偏好和保存运行历史等入口写回默认值。
-fn recover_settings(store: Store, error: std::io::Error) -> Result<Recovery, slint::PlatformError> {
+fn recover_settings(mut store: Option<Store>, error: std::io::Error) -> Result<Recovery, slint::PlatformError> {
     let dialog = SettingsRecovery::new()?;
     i18n::apply_slint();
     show_read_error(&dialog, error);
@@ -95,8 +103,14 @@ fn recover_settings(store: Store, error: std::io::Error) -> Result<Recovery, sli
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let worker = std::thread::Builder::new().name("settings-retry".into()).spawn(move || loop {
         std::thread::sleep(Duration::from_millis(500));
-        let result = store.load();
-        let loaded = matches!(result, Ok((_, LoadOutcome::Loaded)));
+        let resolving = store.is_none();
+        let result = load_settings(&mut store).and_then(|data| {
+            let (settings, outcome) = data.ok_or(std::io::ErrorKind::NotFound)?;
+            // 首次确认目录时允许正常初始化；原文件读取失败后必须等到完整内容。
+            let ready = resolving || outcome == LoadOutcome::Loaded;
+            Ok((settings, outcome, if ready { store.take() } else { None }))
+        });
+        let loaded = matches!(result, Ok((_, _, Some(_))));
         if tx.send(result).is_err() || loaded {
             break;
         }
@@ -107,16 +121,17 @@ fn recover_settings(store: Store, error: std::io::Error) -> Result<Recovery, sli
         poll.start(TimerMode::Repeated, Duration::from_millis(100), move || {
             let Some(dialog) = weak.upgrade() else { return };
             match rx.try_recv() {
-                Ok(Ok((s, outcome))) => {
+                Ok(Ok((s, outcome, Some(source)))) => {
+                    recovered.set(Recovery::Loaded(source, Box::new(s), outcome));
+                    let _ = slint::quit_event_loop();
+                }
+                Ok(Ok((_, outcome, None))) => {
                     dialog.set_error_code(0);
-                    match outcome {
-                        LoadOutcome::Loaded => {
-                            recovered.set(Recovery::Loaded(Box::new(s)));
-                            let _ = slint::quit_event_loop();
-                        }
-                        LoadOutcome::Corrupt => dialog.set_issue(SettingsReadIssue::Invalid),
-                        LoadOutcome::Missing => dialog.set_issue(SettingsReadIssue::Missing),
-                    }
+                    dialog.set_issue(if outcome == LoadOutcome::Corrupt {
+                        SettingsReadIssue::Invalid
+                    } else {
+                        SettingsReadIssue::Missing
+                    });
                 }
                 Ok(Err(e)) => show_read_error(&dialog, e),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => dialog.set_retrying(false),
@@ -128,6 +143,25 @@ fn recover_settings(store: Store, error: std::io::Error) -> Result<Recovery, sli
     }
     dialog.run()?;
     Ok(choice.replace(Recovery::Close))
+}
+
+// 启动提醒只看登记值。解析其他程序的路径可能等待网络共享响应。
+fn taskmgr_unregistered(value: Result<Option<tml_core::DebuggerValue>, tml_core::IfeoError>) -> bool {
+    match value {
+        Ok(None) => true,
+        Ok(Some(tml_core::DebuggerValue::Text(text))) => text.trim().is_empty(),
+        _ => false,
+    }
+}
+
+#[test]
+fn 启动提醒只接受明确为空的登记() {
+    use tml_core::DebuggerValue::{NonString, Text};
+    assert!(taskmgr_unregistered(Ok(None)));
+    assert!(taskmgr_unregistered(Ok(Some(Text("  ".into())))));
+    assert!(!taskmgr_unregistered(Ok(Some(Text(r"\\offline\share\other.exe".into())))));
+    assert!(!taskmgr_unregistered(Ok(Some(NonString { value_type: 4 }))));
+    assert!(!taskmgr_unregistered(Err(tml_core::IfeoError::AccessDenied)));
 }
 
 fn main() -> Result<ExitCode, slint::PlatformError> {
@@ -170,11 +204,12 @@ fn main() -> Result<ExitCode, slint::PlatformError> {
     // 设置在创建窗口前读取（一个很小的文件）；开发模式不读写用户设置，保证截图与测量可复现。
     let dev_mode = measure || std::env::args().any(|a| a == "--screenshot" || a == "--menu-shot" || a == "--menu-action" || a == "--service-action" || a == "--connections-action" || a == "--check-update" || a == "--hover-shot");
     let export = std::env::args().skip_while(|a| a != "--export-csv").nth(1);
-    let mut store = if dev_mode { None } else { Store::from_env() };
-    let (loaded, outcome) = match store.as_ref().map(|source| (source, source.load())) {
-        None => (Settings::default(), None),
-        Some((_, Ok((settings, outcome)))) => (settings, Some(outcome)),
-        Some((source, Err(e))) => {
+    let mut store = None;
+    let initial = if dev_mode { Ok(None) } else { load_settings(&mut store) };
+    let (loaded, outcome) = match initial {
+        Ok(None) => (Settings::default(), None),
+        Ok(Some((settings, outcome))) => (settings, Some(outcome)),
+        Err(e) => {
             log.line(format!("设置读取失败 类别={:?} 错误码={:?}", e.kind(), e.raw_os_error()));
             // 无人值守的导出不能弹交互窗口，也不能拿默认列替代用户的选择。
             if export.is_some() {
@@ -183,14 +218,14 @@ fn main() -> Result<ExitCode, slint::PlatformError> {
             if !lang_forced {
                 i18n::set_lang(i18n::system_lang());
             }
-            match recover_settings(source.clone(), e)? {
-                Recovery::Loaded(settings) => {
+            match recover_settings(store.take(), e)? {
+                Recovery::Loaded(source, settings, outcome) => {
+                    store = Some(source);
                     log.line("设置重试读取成功");
-                    (*settings, Some(LoadOutcome::Loaded))
+                    (*settings, Some(outcome))
                 }
                 Recovery::Temporary => {
                     log.line("使用临时设置，本次不保存");
-                    store = None;
                     (Settings::default(), None)
                 }
                 Recovery::Close => return Ok(ExitCode::SUCCESS),
@@ -209,18 +244,8 @@ fn main() -> Result<ExitCode, slint::PlatformError> {
     // 自动启动、安装完成、重启、IFEO 重定向和工具命令都带参数。只在普通启动时询问。
     let may_prompt = std::env::args_os().len() == 1 && store.is_some()
         && !loaded.mini.active && !loaded.skip_taskmgr_prompt;
-    let mut prompt = false;
-    if (loaded.replace_taskmgr || may_prompt) && let Ok(exe) = std::env::current_exe() {
-        let status = tml_core::Ifeo::from_env().and_then(|ifeo| ifeo.status(&exe));
-        prompt = may_prompt && matches!(status, Ok(tml_core::Registration::NotRegistered));
-        if loaded.replace_taskmgr {
-            let code = match status {
-                Ok(registration) => registration.exit_code(),
-                Err(e) => e.exit_code(),
-            };
-            log.line(format!("接管任务管理器 意愿=开 登记结果码={code}"));
-        }
-    }
+    let prompt = may_prompt && taskmgr_unregistered(tml_core::Ifeo::from_env().and_then(|ifeo| ifeo.debugger()));
+    let check_registration = loaded.replace_taskmgr;
 
     let ui = AppWindow::new()?;
     i18n::apply_slint();
@@ -371,6 +396,9 @@ fn main() -> Result<ExitCode, slint::PlatformError> {
         ui.set_taskmgr_prompt(true);
     }
     controller.start(autostart)?;
+    if check_registration {
+        controller.log_taskmgr_registration();
+    }
     slint::run_event_loop_until_quit()?;
     ui.hide()?;
     controller.remove_tray();

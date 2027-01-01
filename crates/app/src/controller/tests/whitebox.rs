@@ -20,6 +20,25 @@ pub(in crate::controller) fn fixture() -> (AppWindow, Rc<Controller>, Receiver<C
     (ui, c, commands)
 }
 
+#[test]
+fn 关闭到托盘时结束未作答的提醒并保留确认结果() {
+    let (ui, c, _commands) = fixture();
+    for skip in [false, true] {
+        ui.set_taskmgr_prompt(true);
+        ui.set_taskmgr_skip(skip);
+        c.dismiss_taskmgr_on_close();
+        assert!(!ui.get_taskmgr_prompt());
+        assert_eq!(c.settings.borrow().skip_taskmgr_prompt, skip);
+    }
+
+    // 确认替换后已记住免提醒，恢复窗口时仍需看到授权进度或失败说明。
+    ui.set_taskmgr_prompt(true);
+    ui.set_taskmgr_skip(false);
+    c.dismiss_taskmgr_on_close();
+    assert!(ui.get_taskmgr_prompt());
+    assert!(c.settings.borrow().skip_taskmgr_prompt);
+}
+
 fn sample(usage: f32, processes: Option<Vec<Process>>) -> Sample {
     let fresh = processes.is_some();
     let snapshot = ProcessSnapshot { processes: processes.unwrap_or_default() };

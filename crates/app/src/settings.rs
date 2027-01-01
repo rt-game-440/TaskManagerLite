@@ -659,17 +659,25 @@ impl Store {
     }
 
     /// 显式指定的测试目录优先。便携包附带同名说明文件，移动后按当前 exe 重新定位。
-    pub fn from_env() -> Option<Self> {
+    pub fn from_env() -> io::Result<Option<Self>> {
         if let Some(d) = std::env::var_os("TML_SETTINGS_DIR") {
-            return Some(Self::new(d));
+            return Ok(Some(Self::new(d)));
         }
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(dir) = exe.parent()
-            && dir.join("TaskManagerLite.portable.txt").is_file()
-        {
-            return Some(Self { path: dir.join("data").join(FILE_NAME), portable: true });
+        let exe = std::env::current_exe()?;
+        let dir = exe.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        if Self::has_portable_marker(dir)? {
+            return Ok(Some(Self { path: dir.join("data").join(FILE_NAME), portable: true }));
         }
-        Some(Self::new(PathBuf::from(std::env::var_os("APPDATA")?).join("TaskManagerLite")))
+        Ok(std::env::var_os("APPDATA").map(|d| Self::new(PathBuf::from(d).join("TaskManagerLite"))))
+    }
+
+    // 无法确认标记时交给设置恢复窗口，不能误读或写回安装版配置。
+    fn has_portable_marker(dir: &std::path::Path) -> io::Result<bool> {
+        match fs::metadata(dir.join("TaskManagerLite.portable.txt")) {
+            Ok(meta) => Ok(meta.is_file()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn is_portable(&self) -> bool {
@@ -1142,6 +1150,18 @@ mod tests {
         let d = std::env::temp_dir().join(format!("tml-settings-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn 便携标记查询失败不能当成缺失() {
+        let dir = temp_dir("marker");
+        fs::create_dir(&dir).unwrap();
+        assert!(!Store::has_portable_marker(&dir).unwrap());
+        fs::write(dir.join("TaskManagerLite.portable.txt"), b"").unwrap();
+        assert!(Store::has_portable_marker(&dir).unwrap());
+        // Windows 文件名含非法字符，元数据查询返回无效名称。
+        assert!(Store::has_portable_marker(&dir.join("invalid?")).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
