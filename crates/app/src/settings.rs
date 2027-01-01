@@ -1,4 +1,4 @@
-//! 用户设置：`%APPDATA%\TaskManagerLite\settings.json`。
+//! 用户设置：安装版使用 AppData，便携版使用程序旁的 data 目录。
 //!
 //! - 读取逐项容错：文件缺失、损坏、字段缺失或类型不对时，对应项回退默认值，不影响启动。
 //! - 未识别的字段原样保留并在保存时写回，后续版本新增的字段不会被旧版本丢掉。
@@ -644,19 +644,30 @@ pub enum LoadOutcome {
 #[derive(Clone)]
 pub struct Store {
     path: PathBuf,
+    portable: bool,
 }
 
 impl Store {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { path: dir.into().join(FILE_NAME) }
+        Self { path: dir.into().join(FILE_NAME), portable: false }
     }
 
-    /// 目录：环境变量 `TML_SETTINGS_DIR`，否则 `%APPDATA%\TaskManagerLite`。
+    /// 显式指定的测试目录优先。便携包附带同名说明文件，移动后按当前 exe 重新定位。
     pub fn from_env() -> Option<Self> {
         if let Some(d) = std::env::var_os("TML_SETTINGS_DIR") {
             return Some(Self::new(d));
         }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+            && dir.join("TaskManagerLite.portable.txt").is_file()
+        {
+            return Some(Self { path: dir.join("data").join(FILE_NAME), portable: true });
+        }
         Some(Self::new(PathBuf::from(std::env::var_os("APPDATA")?).join("TaskManagerLite")))
+    }
+
+    pub fn is_portable(&self) -> bool {
+        self.portable
     }
 
     pub fn path(&self) -> &std::path::Path {

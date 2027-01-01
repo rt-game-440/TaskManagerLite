@@ -346,6 +346,8 @@
  "状态错误": "Status error",
  "用户名": "User name",
  "用户请求": "User request",
+ "本机未登记。如需替换，请重新开启。": "Not registered on this PC. Turn this on again to replace Task Manager.",
+ "此设置仅对本机和当前路径有效。移动或删除便携版前请先关闭。": "This applies only to this PC and path. Turn it off before moving or deleting the portable app.",
  "登记已被移除，重新开启即可恢复": "The registration was removed; turn it on again to restore",
  "登记的程序已不存在（{0}），开启后改为本程序": "The registered program no longer exists ({0}); turning it on will switch to this program",
  "监听": "Listening",

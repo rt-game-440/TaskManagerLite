@@ -21,7 +21,7 @@ A Windows Task Manager rewritten in Rust with [Slint](https://slint.dev): fast c
 - **Settings**: start with Windows, dark / light / follow-system theme, minimize to tray on close, keep sampling in the background, always on top, and taking over Ctrl+Shift+Esc (off by default).
 - **Elevate on demand**: starts without administrator rights and never shows UAC up front; restarts as administrator only when you need to inspect or end protected processes.
 - **Light footprint**: adjustable sampling interval (0.5 / 1 / 2 s or paused), sampling stops while the window is hidden; single instance only.
-- **Persistent settings**: window position and size, column widths and more are stored in `%APPDATA%\TaskManagerLite\settings.json`.
+- **Persistent settings**: window position and size, column widths and more are saved in `settings.json` under `%APPDATA%\TaskManagerLite` for the installer or `data` next to the portable executable.
 
 <details>
 <summary>More screenshots</summary>
@@ -46,6 +46,10 @@ Settings → Appearance → Language offers Follow system, 简体中文 and Engl
 
 Get the installer `TaskManagerLite-<version>-setup.exe` from [GitHub Releases](https://github.com/rt-game-440/TaskManagerLite/releases); the `.sha256` file next to it can be used to verify the download. It installs to `Program Files` (administrator approval required) and can optionally replace Windows Task Manager; uninstalling undoes the replacement. The UI is in Chinese.
 
+**Portable ZIP** (`TaskManagerLite-<version>-portable.zip`) — Extract the entire archive to a separate, writable folder on a drive that survives a reboot. Exit any running copy, including the tray icon, then run `TaskManagerLite.exe`. Keep `TaskManagerLite.portable.txt` beside it. Preferences and run history are saved in `data\settings.json`. Exit before moving the folder and keep `data` when upgrading. To migrate preferences manually, copy the installed settings file while the app is closed.
+
+Turn off Task Manager replacement and startup at sign-in before moving or deleting the app. Windows stores these registrations by path. If Windows resets them, enable them again manually only if permitted by your organization. Replacement requires administrator approval and a secure location.
+
 ## Build from source
 
 Requires Windows and the stable Rust toolchain.
@@ -61,7 +65,7 @@ cargo build -p tml-app --release --no-default-features --features renderer-femto
 cargo test -p tml-core -p tml-app
 ```
 
-The output is `target/release/TaskManagerLite.exe`.
+The output is `target/release/TaskManagerLite.exe`. Run `pwsh scripts/build-portable.ps1 -Build` to build the portable ZIP and SHA256 file in `target/installer/`.
 
 ## Project layout
 

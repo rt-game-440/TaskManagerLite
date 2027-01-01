@@ -210,7 +210,7 @@ fn main() -> Result<ExitCode, slint::PlatformError> {
     if loaded.replace_taskmgr
         && let Ok(exe) = std::env::current_exe()
     {
-        let code = match tml_core::Ifeo::system().status(&exe) {
+        let code = match tml_core::Ifeo::from_env().and_then(|ifeo| ifeo.status(&exe)) {
             Ok(registration) => registration.exit_code(),
             Err(e) => e.exit_code(),
         };

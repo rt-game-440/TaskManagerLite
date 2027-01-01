@@ -1,4 +1,4 @@
-# 本地发布：测试 → release 构建 → 安装包、SHA256、应用内更新文件与已签名的更新清单 → 创建 v<版本> 标签和 GitHub Release。
+# 本地发布：测试 → release 构建 → 安装包、便携包、SHA256、应用内更新文件与已签名的更新清单 → 创建 v<版本> 标签和 GitHub Release。
 # 发布前先更新 Cargo.toml 的工作区版本，提交并推送到 main。需要 PowerShell 7、gh（已登录）和 Inno Setup 6。
 # 更新清单用日常私钥签名（ADR 0011，用 scripts/new-update-key.ps1 生成），开始时会询问私钥口令。
 # 用法：pwsh scripts/release.ps1 -UpdateKey <私钥.pem> [-Tag v0.5.0-rc.1]
@@ -62,6 +62,8 @@ Invoke-Checked 'release 构建' { cargo build --locked -p tml-app --release }
 $bytes = [IO.File]::ReadAllBytes((Resolve-Path 'target/release/TaskManagerLite.exe'))
 if ([Text.Encoding]::Latin1.GetString($bytes).Contains('TML_UPDATE_BASE')) { throw 'release 产物启用了 update-test 特性' }
 & "$PSScriptRoot/build-installer.ps1" -Version $version
+& "$PSScriptRoot/build-portable.ps1" -Version $version
+$portable = "target/installer/TaskManagerLite-$version-portable.zip"
 
 # 文件名与 scripts/winget-manifest.ps1 里的 InstallerUrl 一致。
 $asset = "target/installer/TaskManagerLite-$version-setup.exe"
@@ -86,5 +88,5 @@ if ($DryRun) {
 $flags = @('--generate-notes', '--target', $head)
 if ($version.Contains('-')) { $flags += '--prerelease' }
 # 标签由 gh 随 Release 一起在远程创建：这一步失败时不会留下孤立的标签，可直接重跑。
-Invoke-Checked '发布' { gh release create $Tag $asset "$asset.sha256" @manifest --title "TaskManagerLite $Tag" @flags }
+Invoke-Checked '发布' { gh release create $Tag $asset "$asset.sha256" $portable "$portable.sha256" @manifest --title "TaskManagerLite $Tag" @flags }
 Invoke-Checked '同步标签' { git fetch --quiet --tags origin }
