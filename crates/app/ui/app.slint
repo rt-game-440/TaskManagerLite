@@ -17,6 +17,7 @@ import { ServicesPage, ServiceData, ServiceRow } from "services-page.slint";
 export { ServiceData, ServiceRow }
 import { ConnectionsPage, ConnectionData, ConnectionRow } from "connections-page.slint";
 export { ConnectionData, ConnectionRow }
+import { TaskmgrPrompt } from "taskmgr-prompt.slint";
 import { RunTaskData, RunTaskDialog } from "run-task.slint";
 export { RunTaskData }
 import { AffinityData, AffinityDialog, CpuBox } from "affinity.slint";
@@ -293,6 +294,12 @@ export component AppWindow inherits Window {
         : root.status-kind == StatusKind.dumping ? @tr("正在创建 {0} 的转储…", root.status-arg)
         : root.status-kind == StatusKind.tree || root.status-kind == StatusKind.tree-incomplete ? root.status-arg
         : "";
+
+    in property <bool> taskmgr-prompt;
+    in property <bool> taskmgr-portable;
+    in-out property <bool> taskmgr-skip;
+    callback taskmgr-respond(bool);
+    changed taskmgr-prompt => { if !root.taskmgr-prompt { keys.focus(); } }
 
     in-out property <ConfirmKind> confirm-kind;
     in property <string> confirm-name;
@@ -580,6 +587,10 @@ export component AppWindow inherits Window {
             if Tables.capture-key(event.text) { accept } else { reject }
         }
         key-pressed(event) => {
+            if root.taskmgr-prompt {
+                if event.text == Key.Escape && !SettingsData.taskmgr-busy { root.taskmgr-respond(false); }
+                return accept;
+            }
             if root.confirm-kind != ConfirmKind.none {
                 if event.text == Key.Escape {
                     root.confirm-kind = ConfirmKind.none;
@@ -1145,6 +1156,12 @@ export component AppWindow inherits Window {
         cancelled => {
             root.close-affinity();
         }
+    }
+
+    if root.taskmgr-prompt: TaskmgrPrompt {
+        portable: root.taskmgr-portable;
+        skip <=> root.taskmgr-skip;
+        respond(on) => { root.taskmgr-respond(on); }
     }
 
     changed page => {

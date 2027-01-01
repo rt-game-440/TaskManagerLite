@@ -1,0 +1,99 @@
+import { Button, CheckBox, Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { SettingsData } from "settings-page.slint";
+import { ShieldIcon } from "controls.slint";
+
+export component TaskmgrPrompt inherits Rectangle {
+    in property <bool> portable;
+    in-out property <bool> skip;
+    private property <bool> submitted;
+    callback respond(bool);
+
+    background: #00000066;
+    TouchArea { }
+
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                if !SettingsData.taskmgr-busy { root.respond(false); }
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            width: min(460px, parent.width - 48px);
+            height: body.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: Theme.surface-raised;
+            border-width: 1px;
+            border-color: Theme.divider;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000050;
+
+            body := VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    ShieldIcon { tint: Theme.subtle-text; }
+                    Text {
+                        text: !root.submitted ? @tr("替换系统任务管理器？")
+                            : SettingsData.taskmgr-busy ? @tr("正在等待管理员授权…") : @tr("未能完成替换");
+                        font-size: 18px;
+                        font-weight: 600;
+                        color: Palette.foreground;
+                    }
+                }
+                if !root.submitted: Text {
+                    text: @tr("替换后，按 Ctrl+Shift+Esc 将打开 TaskManagerLite。此操作需要管理员权限。");
+                    wrap: word-wrap;
+                    color: Palette.foreground;
+                }
+                if !root.submitted && root.portable: Text {
+                    text: @tr("移动或删除便携版前，请先在设置中关闭替换。");
+                    wrap: word-wrap;
+                    color: Theme.subtle-text;
+                }
+                if root.submitted && !SettingsData.taskmgr-busy: Text {
+                    text: SettingsData.taskmgr-note;
+                    wrap: word-wrap;
+                    color: Palette.foreground;
+                }
+                if root.submitted && !SettingsData.taskmgr-busy: Text {
+                    text: @tr("你可以稍后在设置中重试。");
+                    wrap: word-wrap;
+                    color: Theme.subtle-text;
+                }
+                HorizontalLayout {
+                    padding-top: 6px;
+                    spacing: 8px;
+                    if !root.submitted: CheckBox {
+                        text: @tr("不再提醒");
+                        checked <=> root.skip;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    later := Button {
+                        text: root.submitted ? @tr("确定") : @tr("暂不替换");
+                        enabled: !SettingsData.taskmgr-busy;
+                        changed enabled => { if self.enabled { self.focus(); } }
+                        clicked => { root.respond(false); }
+                    }
+                    if !root.submitted: Button {
+                        text: @tr("确认替换");
+                        primary: true;
+                        clicked => {
+                            root.submitted = true;
+                            root.respond(true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    init => { later.focus(); }
+}

@@ -149,6 +149,8 @@ pub struct Settings {
     pub always_on_top: bool,
     /// 用户选择用本程序接管 Ctrl+Shift+Esc（IFEO 登记，见 ADR 0003）。这只是意愿，登记是否有效以注册表为准。
     pub replace_taskmgr: bool,
+    /// 已回应启动提醒，独立于登记意愿和 Windows 上的实际状态。
+    pub skip_taskmgr_prompt: bool,
     /// 后台继续采样：窗口最小化或隐藏时继续采系统指标，曲线不断开。默认关闭。
     pub background_sampling: bool,
     /// 关闭窗口时最小化到托盘（窗口隐藏、进程常驻、托盘图标可唤起）。默认关闭，此时关闭窗口即退出。
@@ -194,6 +196,7 @@ impl Default for Settings {
             row_marks: false,
             always_on_top: false,
             replace_taskmgr: false,
+            skip_taskmgr_prompt: false,
             background_sampling: false,
             close_to_tray: false,
             theme: 0,
@@ -247,6 +250,7 @@ const KNOWN: &[&str] = &[
     "detail_columns",
     "always_on_top",
     "replace_taskmgr",
+    "skip_taskmgr_prompt",
     "accurate_disk_io",
     "language",
     "highlight_changes",
@@ -528,6 +532,7 @@ impl Settings {
                 s.details.push(Shown { column, width });
             }
         }
+        s.skip_taskmgr_prompt = o.get("skip_taskmgr_prompt").and_then(Value::as_bool).unwrap_or(false);
         if let Some(b) = o.get("replace_taskmgr").and_then(Value::as_bool) {
             s.replace_taskmgr = b;
         }
@@ -603,6 +608,7 @@ impl Settings {
         o.insert("row_marks".into(), self.row_marks.into());
         o.insert("always_on_top".into(), self.always_on_top.into());
         o.insert("replace_taskmgr".into(), self.replace_taskmgr.into());
+        o.insert("skip_taskmgr_prompt".into(), self.skip_taskmgr_prompt.into());
         o.insert("background_sampling".into(), self.background_sampling.into());
         o.insert("close_to_tray".into(), self.close_to_tray.into());
         o.insert("sidebar_collapsed".into(), self.sidebar_collapsed.into());
@@ -749,6 +755,7 @@ mod tests {
             row_marks: true,
             always_on_top: true,
             replace_taskmgr: true,
+            skip_taskmgr_prompt: true,
             background_sampling: true,
             close_to_tray: true,
             theme: 2,
@@ -1097,6 +1104,14 @@ mod tests {
         assert_eq!(out["future"]["a"][1], 2);
         assert_eq!(out["another"], "x");
         assert_eq!(out["view"], "tree");
+    }
+
+    #[test]
+    fn 免提醒与接管意愿分别保存() {
+        assert!(!parse(r#"{"replace_taskmgr":true}"#).skip_taskmgr_prompt);
+        assert!(!parse(r#"{"skip_taskmgr_prompt":"yes"}"#).skip_taskmgr_prompt);
+        let s = parse(&parse(r#"{"skip_taskmgr_prompt":true}"#).to_json());
+        assert!(s.skip_taskmgr_prompt && !s.replace_taskmgr);
     }
 
     #[test]

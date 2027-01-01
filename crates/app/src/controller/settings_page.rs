@@ -154,6 +154,13 @@ impl Controller {
                 c.open_settings_folder();
             }
         });
+        ui.set_taskmgr_portable(self.portable());
+        let c = Rc::downgrade(self);
+        ui.on_taskmgr_respond(move |accept| {
+            if let Some(c) = c.upgrade() {
+                c.respond_taskmgr_prompt(accept);
+            }
+        });
         self.bind_update(&data);
     }
 
@@ -213,6 +220,23 @@ impl Controller {
         self.store.as_ref().is_some_and(crate::settings::Store::is_portable)
     }
 
+    fn respond_taskmgr_prompt(&self, accept: bool) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if !ui.get_taskmgr_prompt() || self.taskmgr_busy() {
+            return;
+        }
+        // 确认即记住，管理员授权取消或登记失败也不再打扰。
+        if accept || ui.get_taskmgr_skip() {
+            self.settings.borrow_mut().skip_taskmgr_prompt = true;
+            self.save_settings();
+        }
+        if accept {
+            self.set_replace_taskmgr(true);
+        } else {
+            ui.set_taskmgr_prompt(false);
+        }
+    }
+
     fn taskmgr_busy(&self) -> bool {
         self.ui.upgrade().is_some_and(|ui| ui.global::<SettingsData>().get_taskmgr_busy())
     }
@@ -268,6 +292,9 @@ impl Controller {
         self.settings_data(|d| d.set_taskmgr_busy(false));
         // 成功时记下新的意愿；失败（含取消）时保持原意愿，界面开关回到注册表的实际状态。
         if result.is_ok() {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.set_taskmgr_prompt(false);
+            }
             self.settings.borrow_mut().replace_taskmgr = on;
             self.save_settings();
         }

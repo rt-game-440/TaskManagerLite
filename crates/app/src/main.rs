@@ -206,15 +206,20 @@ fn main() -> Result<ExitCode, slint::PlatformError> {
     if tml_core::launched_as_taskmgr_debugger(&std::env::args().collect::<Vec<_>>()) {
         log.line("由 IFEO 重定向启动");
     }
-    // 意愿为开启时核对登记是否仍指向本 exe（只读一个注册表值）；失效的处理入口在设置页。
-    if loaded.replace_taskmgr
-        && let Ok(exe) = std::env::current_exe()
-    {
-        let code = match tml_core::Ifeo::from_env().and_then(|ifeo| ifeo.status(&exe)) {
-            Ok(registration) => registration.exit_code(),
-            Err(e) => e.exit_code(),
-        };
-        log.line(format!("接管任务管理器 意愿=开 登记结果码={code}"));
+    // 自动启动、安装完成、重启、IFEO 重定向和工具命令都带参数。只在普通启动时询问。
+    let may_prompt = std::env::args_os().len() == 1 && store.is_some()
+        && !loaded.mini.active && !loaded.skip_taskmgr_prompt;
+    let mut prompt = false;
+    if (loaded.replace_taskmgr || may_prompt) && let Ok(exe) = std::env::current_exe() {
+        let status = tml_core::Ifeo::from_env().and_then(|ifeo| ifeo.status(&exe));
+        prompt = may_prompt && matches!(status, Ok(tml_core::Registration::NotRegistered));
+        if loaded.replace_taskmgr {
+            let code = match status {
+                Ok(registration) => registration.exit_code(),
+                Err(e) => e.exit_code(),
+            };
+            log.line(format!("接管任务管理器 意愿=开 登记结果码={code}"));
+        }
     }
 
     let ui = AppWindow::new()?;
@@ -362,6 +367,9 @@ fn main() -> Result<ExitCode, slint::PlatformError> {
     });
 
     // 窗口隐藏到托盘后，“最后一个窗口关闭”不再结束事件循环，退出统一走 `quit_event_loop`。
+    if prompt {
+        ui.set_taskmgr_prompt(true);
+    }
     controller.start(autostart)?;
     slint::run_event_loop_until_quit()?;
     ui.hide()?;

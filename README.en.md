@@ -46,6 +46,8 @@ Settings → Appearance → Language offers Follow system, 简体中文 and Engl
 
 Get the installer `TaskManagerLite-<version>-setup.exe` from [GitHub Releases](https://github.com/rt-game-440/TaskManagerLite/releases); the `.sha256` file next to it can be used to verify the download. It installs to `Program Files` (administrator approval required) and can optionally replace Windows Task Manager; uninstalling undoes the replacement. The UI is in Chinese.
 
+When you open either edition manually and Windows Task Manager has no replacement, the app asks whether to replace it. Choose **Not now** or close the window to be asked next time. To dismiss the prompt permanently without replacing Task Manager, select **Don't ask again** and choose **Not now**. Choosing **Replace** also dismisses future prompts, even if you cancel administrator approval or the operation fails. You can retry in Settings.
+
 **Portable ZIP** (`TaskManagerLite-<version>-portable.zip`) — Extract the entire archive to a separate, writable folder on a drive that survives a reboot. Exit any running copy, including the tray icon, then run `TaskManagerLite.exe`. Keep `TaskManagerLite.portable.txt` beside it. Preferences and run history are saved in `data\settings.json`. Exit before moving the folder and keep `data` when upgrading. To migrate preferences manually, copy the installed settings file while the app is closed.
 
 Turn off Task Manager replacement and startup at sign-in before moving or deleting the app. Windows stores these registrations by path. If Windows resets them, enable them again manually only if permitted by your organization. Replacement requires administrator approval and a secure location.
