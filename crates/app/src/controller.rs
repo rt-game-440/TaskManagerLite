@@ -702,6 +702,7 @@ impl Controller {
 
     /// 关闭窗口：开启了“关闭时最小化到托盘”且托盘图标可用则隐藏到托盘，否则保存设置并退出。
     pub fn close_requested(&self) -> CloseRequestResponse {
+        self.dismiss_taskmgr_on_close();
         self.save_settings();
         if self.settings.borrow().close_to_tray && self.tray.borrow().is_some() {
             self.hidden.set(true);

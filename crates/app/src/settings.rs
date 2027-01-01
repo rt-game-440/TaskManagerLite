@@ -1,4 +1,4 @@
-//! 用户设置：`%APPDATA%\TaskManagerLite\settings.json`。
+//! 用户设置：安装版使用 AppData，便携版使用程序旁的 data 目录。
 //!
 //! - 读取逐项容错：文件缺失、损坏、字段缺失或类型不对时，对应项回退默认值，不影响启动。
 //! - 未识别的字段原样保留并在保存时写回，后续版本新增的字段不会被旧版本丢掉。
@@ -149,6 +149,8 @@ pub struct Settings {
     pub always_on_top: bool,
     /// 用户选择用本程序接管 Ctrl+Shift+Esc（IFEO 登记，见 ADR 0003）。这只是意愿，登记是否有效以注册表为准。
     pub replace_taskmgr: bool,
+    /// 已回应启动提醒，独立于登记意愿和 Windows 上的实际状态。
+    pub skip_taskmgr_prompt: bool,
     /// 后台继续采样：窗口最小化或隐藏时继续采系统指标，曲线不断开。默认关闭。
     pub background_sampling: bool,
     /// 关闭窗口时最小化到托盘（窗口隐藏、进程常驻、托盘图标可唤起）。默认关闭，此时关闭窗口即退出。
@@ -194,6 +196,7 @@ impl Default for Settings {
             row_marks: false,
             always_on_top: false,
             replace_taskmgr: false,
+            skip_taskmgr_prompt: false,
             background_sampling: false,
             close_to_tray: false,
             theme: 0,
@@ -247,6 +250,7 @@ const KNOWN: &[&str] = &[
     "detail_columns",
     "always_on_top",
     "replace_taskmgr",
+    "skip_taskmgr_prompt",
     "accurate_disk_io",
     "language",
     "highlight_changes",
@@ -528,6 +532,7 @@ impl Settings {
                 s.details.push(Shown { column, width });
             }
         }
+        s.skip_taskmgr_prompt = o.get("skip_taskmgr_prompt").and_then(Value::as_bool).unwrap_or(false);
         if let Some(b) = o.get("replace_taskmgr").and_then(Value::as_bool) {
             s.replace_taskmgr = b;
         }
@@ -603,6 +608,7 @@ impl Settings {
         o.insert("row_marks".into(), self.row_marks.into());
         o.insert("always_on_top".into(), self.always_on_top.into());
         o.insert("replace_taskmgr".into(), self.replace_taskmgr.into());
+        o.insert("skip_taskmgr_prompt".into(), self.skip_taskmgr_prompt.into());
         o.insert("background_sampling".into(), self.background_sampling.into());
         o.insert("close_to_tray".into(), self.close_to_tray.into());
         o.insert("sidebar_collapsed".into(), self.sidebar_collapsed.into());
@@ -644,19 +650,38 @@ pub enum LoadOutcome {
 #[derive(Clone)]
 pub struct Store {
     path: PathBuf,
+    portable: bool,
 }
 
 impl Store {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { path: dir.into().join(FILE_NAME) }
+        Self { path: dir.into().join(FILE_NAME), portable: false }
     }
 
-    /// 目录：环境变量 `TML_SETTINGS_DIR`，否则 `%APPDATA%\TaskManagerLite`。
-    pub fn from_env() -> Option<Self> {
+    /// 显式指定的测试目录优先。便携包附带同名说明文件，移动后按当前 exe 重新定位。
+    pub fn from_env() -> io::Result<Option<Self>> {
         if let Some(d) = std::env::var_os("TML_SETTINGS_DIR") {
-            return Some(Self::new(d));
+            return Ok(Some(Self::new(d)));
         }
-        Some(Self::new(PathBuf::from(std::env::var_os("APPDATA")?).join("TaskManagerLite")))
+        let exe = std::env::current_exe()?;
+        let dir = exe.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        if Self::has_portable_marker(dir)? {
+            return Ok(Some(Self { path: dir.join("data").join(FILE_NAME), portable: true }));
+        }
+        Ok(std::env::var_os("APPDATA").map(|d| Self::new(PathBuf::from(d).join("TaskManagerLite"))))
+    }
+
+    // 无法确认标记时交给设置恢复窗口，不能误读或写回安装版配置。
+    fn has_portable_marker(dir: &std::path::Path) -> io::Result<bool> {
+        match fs::metadata(dir.join("TaskManagerLite.portable.txt")) {
+            Ok(meta) => Ok(meta.is_file()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn is_portable(&self) -> bool {
+        self.portable
     }
 
     pub fn path(&self) -> &std::path::Path {
@@ -738,6 +763,7 @@ mod tests {
             row_marks: true,
             always_on_top: true,
             replace_taskmgr: true,
+            skip_taskmgr_prompt: true,
             background_sampling: true,
             close_to_tray: true,
             theme: 2,
@@ -1089,6 +1115,14 @@ mod tests {
     }
 
     #[test]
+    fn 免提醒与接管意愿分别保存() {
+        assert!(!parse(r#"{"replace_taskmgr":true}"#).skip_taskmgr_prompt);
+        assert!(!parse(r#"{"skip_taskmgr_prompt":"yes"}"#).skip_taskmgr_prompt);
+        let s = parse(&parse(r#"{"skip_taskmgr_prompt":true}"#).to_json());
+        assert!(s.skip_taskmgr_prompt && !s.replace_taskmgr);
+    }
+
+    #[test]
     fn 接管任务管理器开关默认关闭且类型不对时回退() {
         assert!(!Settings::default().replace_taskmgr);
         assert!(!parse("{}").replace_taskmgr);
@@ -1116,6 +1150,18 @@ mod tests {
         let d = std::env::temp_dir().join(format!("tml-settings-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn 便携标记查询失败不能当成缺失() {
+        let dir = temp_dir("marker");
+        fs::create_dir(&dir).unwrap();
+        assert!(!Store::has_portable_marker(&dir).unwrap());
+        fs::write(dir.join("TaskManagerLite.portable.txt"), b"").unwrap();
+        assert!(Store::has_portable_marker(&dir).unwrap());
+        // Windows 文件名含非法字符，元数据查询返回无效名称。
+        assert!(Store::has_portable_marker(&dir.join("invalid?")).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

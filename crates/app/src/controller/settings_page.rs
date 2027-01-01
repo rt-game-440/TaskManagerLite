@@ -27,6 +27,14 @@ fn autostart_note(status: &Result<Autostart, AutostartError>) -> String {
     }
 }
 
+/// 便携目录可跨机器移动，不能用上次保存的意愿推断本机登记。
+fn taskmgr_checked(status: &Result<Registration, IfeoError>, wanted: bool, portable: bool) -> bool {
+    match status {
+        Ok(r) => matches!(r, Registration::ThisExe),
+        Err(_) => wanted && !portable,
+    }
+}
+
 /// 接管任务管理器的状态说明与是否为错误。`wanted` 是设置里记录的意愿。
 fn taskmgr_note(status: &Result<Registration, IfeoError>, wanted: bool) -> (String, bool) {
     match status {
@@ -47,6 +55,11 @@ fn exe() -> std::io::Result<std::path::PathBuf> {
     std::env::current_exe()
 }
 
+fn taskmgr_status() -> Result<Registration, IfeoError> {
+    let exe = exe().map_err(|e| IfeoError::System(e.into()))?;
+    tml_core::Ifeo::from_env()?.status(&exe)
+}
+
 impl Controller {
     pub(super) fn bind_settings(self: &Rc<Self>, ui: &AppWindow) {
         let data = ui.global::<SettingsData>();
@@ -59,7 +72,9 @@ impl Controller {
             data.set_highlight_changes(s.highlight_changes);
             data.set_row_marks(s.row_marks);
             data.set_accurate_disk(s.accurate_disk_io);
-            data.set_replace_taskmgr(s.replace_taskmgr);
+            if !self.portable() {
+                data.set_replace_taskmgr(s.replace_taskmgr);
+            }
             // 0（跟随系统）是界面的默认状态，无需设置。
             if s.theme != 0 {
                 ui.invoke_set_theme(s.theme);
@@ -144,6 +159,13 @@ impl Controller {
                 c.open_settings_folder();
             }
         });
+        ui.set_taskmgr_portable(self.portable());
+        let c = Rc::downgrade(self);
+        ui.on_taskmgr_respond(move |accept| {
+            if let Some(c) = c.upgrade() {
+                c.respond_taskmgr_prompt(accept);
+            }
+        });
         self.bind_update(&data);
     }
 
@@ -199,26 +221,74 @@ impl Controller {
         self.save_settings();
     }
 
+    fn portable(&self) -> bool {
+        self.store.as_ref().is_some_and(crate::settings::Store::is_portable)
+    }
+
+    fn respond_taskmgr_prompt(&self, accept: bool) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if !ui.get_taskmgr_prompt() || self.taskmgr_busy() {
+            return;
+        }
+        // 确认即记住，管理员授权取消或登记失败也不再打扰。
+        if accept || ui.get_taskmgr_skip() {
+            self.settings.borrow_mut().skip_taskmgr_prompt = true;
+            self.save_settings();
+        }
+        if accept {
+            self.set_replace_taskmgr(true);
+        } else {
+            ui.set_taskmgr_prompt(false);
+        }
+    }
+
+    /// 只关闭还未作答的提醒。确认后需保留授权进度或失败说明。
+    pub(super) fn dismiss_taskmgr_on_close(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.get_taskmgr_prompt() && !self.settings.borrow().skip_taskmgr_prompt {
+            self.settings.borrow_mut().skip_taskmgr_prompt = ui.get_taskmgr_skip();
+            ui.set_taskmgr_prompt(false);
+        }
+    }
+
+    pub fn log_taskmgr_registration(&self) {
+        let result = spawn_then(
+            "taskmgr-status",
+            || match taskmgr_status() {
+                Ok(registration) => registration.exit_code(),
+                Err(e) => e.exit_code(),
+            },
+            |c, code| c.log.borrow_mut().line(format!("接管任务管理器 意愿=开 登记结果码={code}")),
+        );
+        if result.is_err() {
+            self.log.borrow_mut().line("接管任务管理器 状态查询线程创建失败");
+        }
+    }
+
     fn taskmgr_busy(&self) -> bool {
         self.ui.upgrade().is_some_and(|ui| ui.global::<SettingsData>().get_taskmgr_busy())
     }
 
     /// 读取 IFEO 登记状态写回界面；`error` 是刚才修改失败的原因，优先显示。
     fn refresh_taskmgr(&self, error: Option<IfeoError>) {
-        let status = tml_core::Ifeo::from_env()
-            .and_then(|ifeo| exe().map_err(|e| IfeoError::System(e.into())).and_then(|exe| ifeo.status(&exe)));
+        let status = taskmgr_status();
         let wanted = self.settings.borrow().replace_taskmgr;
+        let portable = self.portable();
         let (note, is_error) = match error {
             // 核心库的说明提到命令行的 --force，界面上换成不含它的说法。
             Some(IfeoError::UnsafeLocation(why)) => (texts::unsafe_location_note(&why), true),
             Some(e) => (texts::ifeo_error(&e), !matches!(e, IfeoError::Cancelled)),
+            None if portable && matches!(status, Ok(Registration::ThisExe | Registration::NotRegistered)) => {
+                let note = if wanted && matches!(status, Ok(Registration::NotRegistered)) {
+                    tr("本机未登记。如需替换，请重新开启。")
+                } else {
+                    tr("此设置仅对本机和当前路径有效。移动或删除便携版前请先关闭。")
+                };
+                (note.into(), false)
+            }
             None => taskmgr_note(&status, wanted),
         };
-        // 读不出状态时开关沿用设置里的意愿，只显示错误，免得已登记的用户误以为没有登记。
-        let on = match status {
-            Ok(r) => matches!(r, Registration::ThisExe),
-            Err(_) => wanted,
-        };
+        let on = taskmgr_checked(&status, wanted, portable);
         self.settings_data(|d| {
             d.set_replace_taskmgr(on);
             d.set_taskmgr_note(note.into());
@@ -249,6 +319,9 @@ impl Controller {
         self.settings_data(|d| d.set_taskmgr_busy(false));
         // 成功时记下新的意愿；失败（含取消）时保持原意愿，界面开关回到注册表的实际状态。
         if result.is_ok() {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.set_taskmgr_prompt(false);
+            }
             self.settings.borrow_mut().replace_taskmgr = on;
             self.save_settings();
         }
@@ -293,6 +366,19 @@ mod tests {
             autostart_note(&Err(AutostartError::InvalidTestKey)),
             r"无法读取开机启动状态：TML_AUTOSTART_TEST_KEY 必须以 Software\TaskManagerLite-test\ 开头且其后不为空"
         );
+    }
+
+    #[test]
+    fn 便携版只有本机登记指向当前程序才显示接管() {
+        assert!(taskmgr_checked(&Ok(Registration::ThisExe), false, true));
+        assert!(!taskmgr_checked(&Ok(Registration::NotRegistered), true, true));
+        for exists in [true, false] {
+            let old = Registration::OtherExe { debugger: "old.exe".into(), exists };
+            assert!(!taskmgr_checked(&Ok(old), true, true));
+        }
+        let denied = Err(IfeoError::AccessDenied);
+        assert!(!taskmgr_checked(&denied, true, true));
+        assert!(taskmgr_checked(&denied, true, false));
     }
 
     #[test]

@@ -86,7 +86,7 @@ Name: "{autodesktop}\{#DisplayName}"; Filename: "{app}\{#ExeName}"; Tasks: deskt
 
 [Run]
 ; 安装程序是提权的，启动应用时退回原用户令牌，免得界面进程意外以管理员身份运行。
-Filename: "{app}\{#ExeName}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\{#ExeName}"; Parameters: "--post-install"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallDelete]
 ; 应用内更新（ADR 0011）换下来的旧程序和没写完的新文件，与 crates/core/src/update/apply.rs 一致。
